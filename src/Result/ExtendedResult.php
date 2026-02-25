@@ -75,21 +75,6 @@ readonly class ExtendedResult implements ExtendedResultInterface
         return $values;
     }
 
-    private function extractTableNameFromQuery(): ?string
-    {
-        $resource = $this->result->getResource();
-
-        if ($resource instanceof PDOStatement) {
-            $queryString = $resource->queryString ?? '';
-
-            if (preg_match('/(?:INSERT|REPLACE)\s+INTO\s+`?(\w+)`?/i', $queryString, $matches)) {
-                return $matches[1];
-            }
-        }
-
-        return null;
-    }
-
     public function count(): int
     {
         return $this->result->count();
@@ -148,5 +133,20 @@ readonly class ExtendedResult implements ExtendedResultInterface
     public function getFieldCount(): int
     {
         return $this->result->getFieldCount();
+    }
+
+    private function extractTableNameFromQuery(): ?string
+    {
+        $resource = $this->result->getResource();
+
+        if ($resource instanceof PDOStatement) {
+            $queryString = $resource->queryString ?? '';
+
+            if (preg_match('/(?:INSERT|REPLACE)\s+INTO\s+`?(\w+)`?/i', $queryString, $matches)) {
+                return $matches[1];
+            }
+        }
+
+        return null;
     }
 }

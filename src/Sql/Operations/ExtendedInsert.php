@@ -72,7 +72,7 @@ class ExtendedInsert extends Insert
             $this->table,
             $columnList,
             $placeholders,
-            $this->getReturning($adapter)
+            $this->isMariaDb($adapter) ? '' : $this->getReturning($adapter)
         );
 
         $stmt = $adapter->createStatement($sql, array_values($values));
