@@ -75,12 +75,13 @@ describe('ExtendedInsert', function () {
             $this->insert->into('test_table');
 
             $this->platform->shouldReceive('getName')->andReturn('MySQL');
+            $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "`$id`");
 
             $this->adapter->shouldReceive('query')
                 ->once()
                 ->with(
                     /** @lang text */
-                    'INSERT INTO test_table (id,name,email) VALUES (?,?,?),(?,?,?)',
+                    'INSERT INTO `test_table` (`id`,`name`,`email`) VALUES (?,?,?),(?,?,?)',
                     [1, 'John Doe', 'john@example.com', 2, 'Jane Doe', 'jane@example.com']
                 )
                 ->andReturn($this->result);
@@ -98,12 +99,13 @@ describe('ExtendedInsert', function () {
             $this->insert->into('test_table');
 
             $this->platform->shouldReceive('getName')->andReturn('PostgreSQL');
+            $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
 
             $this->adapter->shouldReceive('query')
                 ->once()
                 ->with(
                     /** @lang text */
-                    'INSERT INTO test_table (id,name,email) VALUES (?,?,?),(?,?,?)',
+                    'INSERT INTO "test_table" ("id","name","email") VALUES (?,?,?),(?,?,?)',
                     [1, 'John Doe', 'john@example.com', 2, 'Jane Doe', 'jane@example.com']
                 )
                 ->andReturn($this->result);
@@ -122,6 +124,7 @@ describe('ExtendedInsert', function () {
             $this->insert->setReturning(['id', 'name']);
 
             $this->platform->shouldReceive('getName')->andReturn('PostgreSQL');
+            $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
 
             $resultSet = mock(ResultSet::class);
 
@@ -146,10 +149,15 @@ describe('ExtendedInsert', function () {
             $this->insert->values([1, 'John Doe', 'john@example.com']);
 
             $this->platform->shouldReceive('getName')->andReturn('MySQL');
+            $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "`$id`");
 
             $statement = mock(AdapterInterface::class);
             $this->adapter->shouldReceive('createStatement')
                 ->once()
+                ->with(
+                    'INSERT INTO `test_table` (`id`,`name`,`email`) VALUES (?,?,?)',
+                    [1, 'John Doe', 'john@example.com']
+                )
                 ->andReturn($statement);
             $statement->shouldReceive('execute')->andReturn($this->result);
 

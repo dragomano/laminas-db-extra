@@ -112,12 +112,15 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
 
     protected function renameColumn(string $oldName, string $newName): void
     {
+        $platform      = $this->sql->getAdapter()->getPlatform();
+        $fullTableName = $platform->quoteIdentifier($this->getFullTableName());
+
         $sql = sprintf(
             /** @lang text */
             'ALTER TABLE %s RENAME COLUMN %s TO %s',
-            $this->getFullTableName(),
-            $this->sql->getAdapter()->getPlatform()->quoteIdentifier($oldName),
-            $this->sql->getAdapter()->getPlatform()->quoteIdentifier($newName)
+            $fullTableName,
+            $platform->quoteIdentifier($oldName),
+            $platform->quoteIdentifier($newName)
         );
 
         $this->query($sql);
@@ -164,8 +167,9 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
 
     protected function renameTable(string $new): void
     {
-        $oldTable = $this->getFullTableName();
-        $newTable = $this->getFullTableName($new);
+        $platform = $this->sql->getAdapter()->getPlatform();
+        $oldTable = $platform->quoteIdentifier($this->getFullTableName());
+        $newTable = $platform->quoteIdentifier($this->getFullTableName($new));
 
         $this->query(/** @lang text */ "ALTER TABLE $oldTable RENAME TO $newTable");
     }
@@ -177,10 +181,12 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
 
     protected function dropColumnSqlite(string $columnName): void
     {
+        $platform      = $this->sql->getAdapter()->getPlatform();
         $fullTableName = $this->getFullTableName();
-        $columns = $this->query("PRAGMA table_info($fullTableName)");
+        $quotedTable   = $platform->quoteIdentifier($fullTableName);
+        $columns       = $this->query("PRAGMA table_info($quotedTable)");
+        $columnNames   = $columnDefs = [];
 
-        $columnNames = $columnDefs = [];
         foreach ($columns as $column) {
             if ($column['name'] === $columnName) {
                 continue;
@@ -204,15 +210,20 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
             $columnDefs[] = $def;
         }
 
-        $tempTable = $fullTableName . '_temp_' . time();
-        $columns   = implode(', ', $columnDefs);
-        $this->query(/** @lang text */ "CREATE TABLE $tempTable ($columns)");
+        $tempTable  = $fullTableName . '_temp_' . time();
+        $quotedTemp = $platform->quoteIdentifier($tempTable);
+        $columns    = implode(', ', $columnDefs);
+
+        $this->query(/** @lang text */ "CREATE TABLE $quotedTemp ($columns)");
 
         $selectColumns = implode(', ', $columnNames);
-        $this->query(/** @lang text */ "INSERT INTO $tempTable ($selectColumns) SELECT $selectColumns FROM $fullTableName");
 
-        $this->query(/** @lang text */ "DROP TABLE $fullTableName");
-        $this->query(/** @lang text */ "ALTER TABLE $tempTable RENAME TO $this->tableName");
+        $this->query(/** @lang text */ "INSERT INTO $quotedTemp ($selectColumns) SELECT $selectColumns FROM $quotedTable");
+        $this->query(/** @lang text */ "DROP TABLE $quotedTable");
+
+        $quotedTableName = $platform->quoteIdentifier($this->tableName);
+
+        $this->query(/** @lang text */ "ALTER TABLE $quotedTemp RENAME TO $quotedTableName");
     }
 
     protected function query(string $sql): ResultSet|StatementInterface|iterable|null
@@ -222,22 +233,22 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
 
     private function createIndexIfNotExists(string $indexName, string $columnsExpr): void
     {
-        $fullTableName = $this->getFullTableName();
-        $platformName  = strtolower($this->sql->getAdapter()->getTitle());
-
-        $quotedIndexName = $indexName;
-        if ($platformName === 'mysql') {
-            $quotedIndexName = $this->sql->getAdapter()->getPlatform()->quoteIdentifier($indexName);
-        }
+        $platform        = $this->sql->getAdapter()->getPlatform();
+        $fullTableName   = $this->getFullTableName();
+        $quotedTable     = $platform->quoteIdentifier($fullTableName);
+        $platformName    = strtolower($this->sql->getAdapter()->getTitle());
+        $quotedIndexName = $platform->quoteIdentifier($indexName);
 
         if ($platformName === 'mysql') {
-            $result = $this->query("SHOW INDEX FROM $fullTableName WHERE Key_name = '$indexName'");
+            $quotedIndexNameValue = $platform->quoteValue($indexName);
+
+            $result = $this->query("SHOW INDEX FROM $quotedTable WHERE Key_name = $quotedIndexNameValue");
 
             if (empty($result->toArray())) {
-                $this->query(/** @lang text */ "CREATE INDEX $quotedIndexName ON $fullTableName ($columnsExpr)");
+                $this->query(/** @lang text */ "CREATE INDEX $quotedIndexName ON $quotedTable ($columnsExpr)");
             }
         } else {
-            $this->query(/** @lang text */ "CREATE INDEX IF NOT EXISTS $quotedIndexName ON $fullTableName ($columnsExpr)");
+            $this->query(/** @lang text */ "CREATE INDEX IF NOT EXISTS $quotedIndexName ON $quotedTable ($columnsExpr)");
         }
     }
 }

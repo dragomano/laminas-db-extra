@@ -56,13 +56,17 @@ readonly class ExtendedResult implements ExtendedResultInterface
             }
 
             $tableName = $this->extractTableNameFromQuery();
-            $count = $this->result->count();
+            $count     = $this->result->count();
 
             if ($tableName && $count > 1 && $singleValue !== null) {
                 try {
+                    $platform    = $this->adapter->getPlatform();
+                    $quotedName  = $platform->quoteIdentifier($name);
+                    $quotedTable = $platform->quoteIdentifier($tableName);
+
                     $result = $this->adapter->query(
                         /** @lang text */
-                        "SELECT $name FROM $tableName WHERE $name BETWEEN ? AND ?",
+                        "SELECT $quotedName FROM $quotedTable WHERE $quotedName BETWEEN ? AND ?",
                         [$singleValue, $singleValue + $count - 1]
                     );
 

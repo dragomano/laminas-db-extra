@@ -139,9 +139,12 @@ describe('ExtendedSql', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('execute')->andReturn($result);
 
+        $platform = $this->sql->getAdapter()->getPlatform();
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
+
         $this->sql->getAdapter()
             ->shouldReceive('query')
-            ->with('PRAGMA table_info(smf_lp_blocks)', Adapter::QUERY_MODE_EXECUTE)
+            ->with('PRAGMA table_info("smf_lp_blocks")', Adapter::QUERY_MODE_EXECUTE)
             ->andReturn($result);
 
         // Mock the iterator behavior

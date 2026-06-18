@@ -63,13 +63,16 @@ class ExtendedInsert extends Insert
         $columns = $this->getColumns();
         $values  = $this->getValues();
 
-        $columnList   = implode(',', $columns);
-        $placeholders = implode(',', array_fill(0, count($values), '?'));
+        $platform      = $adapter->getPlatform();
+        $quotedTable   = $platform->quoteIdentifier($this->table);
+        $quotedColumns = array_map($platform->quoteIdentifier(...), $columns);
+        $columnList    = implode(',', $quotedColumns);
+        $placeholders  = implode(',', array_fill(0, count($values), '?'));
 
         $sql = sprintf(
             /** @lang text */
             'INSERT INTO %s (%s) VALUES (%s)%s',
-            $this->table,
+            $quotedTable,
             $columnList,
             $placeholders,
             $this->isMariaDb($adapter) ? '' : $this->getReturning($adapter)
@@ -86,8 +89,11 @@ class ExtendedInsert extends Insert
             return $adapter->query('SELECT 1 WHERE 0 = 1', []);
         }
 
-        $columns    = array_keys($this->batchValues[0]);
-        $columnList = implode(',', $columns);
+        $platform      = $adapter->getPlatform();
+        $columns       = array_keys($this->batchValues[0]);
+        $quotedTable   = $platform->quoteIdentifier($this->table);
+        $quotedColumns = array_map($platform->quoteIdentifier(...), $columns);
+        $columnList    = implode(',', $quotedColumns);
 
         $placeholders = $allValues = [];
         foreach ($this->batchValues as $row) {
@@ -98,7 +104,7 @@ class ExtendedInsert extends Insert
         $sql = sprintf(
             /** @lang text */
             'INSERT INTO %s (%s) VALUES %s%s',
-            $this->table,
+            $quotedTable,
             $columnList,
             implode(',', $placeholders),
             $this->getReturning($adapter)
@@ -133,9 +139,13 @@ class ExtendedInsert extends Insert
 
     protected function getReturning(AdapterInterface $adapter): string
     {
-        $platform = $adapter->getPlatform()->getName();
-        if (in_array($platform, ['PostgreSQL', 'SQLite'], true) || $this->isMariaDb($adapter)) {
-            return $this->returning ? ' RETURNING ' . implode(', ', $this->returning) : '';
+        $platformName = $adapter->getPlatform()->getName();
+        if (in_array($platformName, ['PostgreSQL', 'SQLite'], true) || $this->isMariaDb($adapter)) {
+            if ($this->returning) {
+                $quoted = array_map($adapter->getPlatform()->quoteIdentifier(...), $this->returning);
+
+                return ' RETURNING ' . implode(', ', $quoted);
+            }
         }
 
         return '';

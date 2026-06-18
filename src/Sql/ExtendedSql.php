@@ -69,10 +69,13 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
 
         if ($platform === 'sqlite') {
             try {
+                $quotedTable = $this->adapter->getPlatform()->quoteIdentifier($tableName);
+
                 $statement = $this->adapter->query(
-                    "PRAGMA table_info($tableName)",
+                    "PRAGMA table_info($quotedTable)",
                     Adapter::QUERY_MODE_EXECUTE
                 );
+
                 $result = $statement->execute();
 
                 foreach ($result as $row) {

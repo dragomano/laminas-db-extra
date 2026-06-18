@@ -351,9 +351,13 @@ describe('ExtendedResult', function () {
             ['id' => 12],
         ]);
 
+        $platform = mock(PlatformInterface::class);
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
+
         $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldReceive('getPlatform')->andReturn($platform);
         $adapter->shouldReceive('query')
-            ->with(/** @lang text */ 'SELECT id FROM items WHERE id BETWEEN ? AND ?', [10, 12])
+            ->with(/** @lang text */ 'SELECT "id" FROM "items" WHERE "id" BETWEEN ? AND ?', [10, 12])
             ->andReturn($queryResult);
 
         $extendedResult = new ExtendedResult($result, $adapter);
