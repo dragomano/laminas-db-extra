@@ -9,6 +9,10 @@ use Laminas\Db\Extra\Result\ResultSetWrapper;
 use Laminas\Db\ResultSet\ResultSet;
 
 describe('ExtendedResult', function () {
+    afterEach(function () {
+        Mockery::close();
+    });
+
     it('constructs with result and adapter', function () {
         $result = mock(ResultInterface::class);
         $adapter = mock(ExtendedAdapterInterface::class);

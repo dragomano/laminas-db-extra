@@ -27,13 +27,13 @@ interface ExtendedSqlInterface
 
     public function select($table = null): ExtendedSelect;
 
-    public function insert($table = null): ExtendedInsert;
+    public function insert($table = null, array|string|null $returning = null): ExtendedInsert;
 
     public function update($table = null): ExtendedUpdate;
 
     public function delete($table = null): ExtendedDelete;
 
-    public function replace($table = null): ExtendedReplace;
+    public function replace($table = null, array|string|null $returning = null): ExtendedReplace;
 
     public function execute(PreparableSqlInterface $sqlObject): ?ExtendedResultInterface;
 }

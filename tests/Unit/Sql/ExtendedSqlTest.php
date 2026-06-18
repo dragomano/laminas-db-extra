@@ -39,6 +39,10 @@ describe('ExtendedSql', function () {
         $this->sql = new ExtendedSql($this->adapter);
     });
 
+    afterEach(function () {
+        Mockery::close();
+    });
+
     it('returns ExtendedDelete from delete method without table', function () {
         $delete = $this->sql->delete();
 

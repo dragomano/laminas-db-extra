@@ -37,6 +37,10 @@ describe('AbstractTableUpgrader', function () {
         };
     });
 
+    afterEach(function () {
+        Mockery::close();
+    });
+
     it('defines varchar column correctly', function () {
         $upgrader = new ReflectionAccessor($this->upgrader);
 

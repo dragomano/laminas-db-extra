@@ -93,6 +93,7 @@ describe('AbstractInstaller', function () {
 
     afterEach(function () {
         DbPlatform::set(null);
+        Mockery::close();
     });
 
     it('implements InstallerInterface', function () {

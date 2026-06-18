@@ -74,6 +74,10 @@ describe('AbstractTableCreator', function () {
         $this->creator = new (get_class($this->testClass))($this->sql);
     });
 
+    afterEach(function () {
+        Mockery::close();
+    });
+
     dataset('insert scenarios', [
         [['id' => 1], 0, true],
         [['id' => 1], 1, false],

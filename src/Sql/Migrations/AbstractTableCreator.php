@@ -90,7 +90,7 @@ abstract class AbstractTableCreator implements TableCreatorInterface
 
         $row = $this->sql->execute($select)->current();
 
-        if ($row['count'] == 0) {
+        if ($row['count'] === 0) {
             $insert = $this->sql->insert($this->tableName);
 
             if (is_array($values[0])) {

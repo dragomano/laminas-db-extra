@@ -6,8 +6,6 @@ namespace Laminas\Db\Extra\Sql\Operations;
 
 use Laminas\Db\Adapter\AdapterInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
-use Laminas\Db\Extra\Result\ResultSetWrapper;
-use Laminas\Db\ResultSet\ResultSet;
 use RuntimeException;
 
 class ExtendedReplace extends ExtendedInsert
@@ -137,11 +135,7 @@ class ExtendedReplace extends ExtendedInsert
 
         $result = $adapter->query($sql, array_values($values));
 
-        if ($this->returning && $result instanceof ResultSet) {
-            return new ResultSetWrapper($result);
-        }
-
-        return $result;
+        return $this->wrapResultIfNeeded($result);
     }
 
     private function executeBatchReplaceInto(AdapterInterface $adapter): ResultInterface
@@ -162,11 +156,7 @@ class ExtendedReplace extends ExtendedInsert
 
         $queryResult = $adapter->query($sql, $allValues);
 
-        if ($this->returning && $queryResult instanceof ResultSet) {
-            return new ResultSetWrapper($queryResult);
-        }
-
-        return $queryResult;
+        return $this->wrapResultIfNeeded($queryResult);
     }
 
     private function executeBatchUpsert(AdapterInterface $adapter): ResultInterface
@@ -194,10 +184,6 @@ class ExtendedReplace extends ExtendedInsert
 
         $this->resetBatch();
 
-        if ($this->returning && $result instanceof ResultSet) {
-            return new ResultSetWrapper($result);
-        }
-
-        return $result;
+        return $this->wrapResultIfNeeded($result);
     }
 }

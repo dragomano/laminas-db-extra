@@ -114,17 +114,22 @@ class ExtendedInsert extends Insert
 
         $this->resetBatch();
 
-        if ($this->returning && $queryResult instanceof ResultSet) {
-            return new ResultSetWrapper($queryResult);
-        }
-
-        return $queryResult;
+        return $this->wrapResultIfNeeded($queryResult);
     }
 
     protected function resetBatch(): void
     {
         $this->batchValues = [];
         $this->isBatchMode = false;
+    }
+
+    protected function wrapResultIfNeeded(ResultInterface|ResultSet $result): ResultInterface|ResultSet
+    {
+        if ($this->returning && $result instanceof ResultSet) {
+            return new ResultSetWrapper($result);
+        }
+
+        return $result;
     }
 
     protected function getValues(): array

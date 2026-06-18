@@ -19,6 +19,10 @@ describe('ExtendedReplace', function () {
         $this->replace = new ExtendedReplace();
     });
 
+    afterEach(function () {
+        Mockery::close();
+    });
+
     describe('inheritance from ExtendedInsert', function () {
         it('inherits ExtendedInsert functionality', function () {
             expect($this->replace)->toBeInstanceOf(ExtendedReplace::class);

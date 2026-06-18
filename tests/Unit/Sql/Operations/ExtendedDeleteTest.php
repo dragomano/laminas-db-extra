@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Laminas\Db\Extra\Sql\Operations\ExtendedDelete;
+use Laminas\Db\Sql\Where;
 use Tests\ReflectionAccessor;
 
 describe('ExtendedDelete', function () {
@@ -10,6 +11,15 @@ describe('ExtendedDelete', function () {
         $delete = new ExtendedDelete('test', 'prefix_');
 
         expect($delete)->toBeInstanceOf(ExtendedDelete::class);
+    });
+
+    it('constructs without prefix', function () {
+        $delete = new ExtendedDelete('users');
+
+        $reflection = new ReflectionAccessor($delete);
+        $tableProperty = $reflection->getProperty('table');
+
+        expect($tableProperty)->toBe('users');
     });
 
     it('adds prefix to string table in from', function () {
@@ -34,5 +44,13 @@ describe('ExtendedDelete', function () {
         $tableProperty = $reflection->getProperty('table');
 
         expect($tableProperty)->toBe('users');
+    });
+
+    it('supports where method', function () {
+        $delete = new ExtendedDelete('users', 'smf_');
+
+        $result = $delete->where->equalTo('id', 1);
+
+        expect($result)->toBeInstanceOf(Where::class);
     });
 });

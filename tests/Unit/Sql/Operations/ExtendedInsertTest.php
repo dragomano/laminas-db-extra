@@ -20,6 +20,10 @@ describe('ExtendedInsert', function () {
         $this->insert = new ExtendedInsert();
     });
 
+    afterEach(function () {
+        Mockery::close();
+    });
+
     describe('base functionality', function () {
         it('constructs with prefix', function () {
             $insert = new ExtendedInsert('test', 'prefix_');

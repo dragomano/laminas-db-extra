@@ -11,6 +11,8 @@ use Laminas\Db\Sql\Exception\InvalidArgumentException;
 
 class ExtendedProfiler extends Profiler
 {
+    private const MAX_SELECT_LENGTH_FOR_FORMATTING = 100;
+
     public function __construct(protected ?PlatformInterface $platform = null) {}
 
     public function profilerStart($target): self
@@ -76,7 +78,7 @@ class ExtendedProfiler extends Profiler
         $function = $frame['function'] ?? '';
         $class    = $frame['class'] ?? '';
 
-        return str_contains($function, 'profiler')
+        return str_contains(strtolower($function), 'profiler')
             || str_contains($file, 'Profiler')
             || str_contains($class, 'Laminas')
             || str_starts_with($file, '/usr/')
@@ -130,7 +132,7 @@ class ExtendedProfiler extends Profiler
                 $selectPart = trim($matches[2]);
                 $columns = $this->splitColumnsSmart($selectPart);
 
-                if (count($columns) <= 2 && strlen($selectPart) < 100) {
+                if (count($columns) <= 2 && strlen($selectPart) < self::MAX_SELECT_LENGTH_FOR_FORMATTING) {
                     return $indent . $matches[1] . ' ' . $selectPart . $matches[3];
                 }
 
@@ -191,8 +193,9 @@ class ExtendedProfiler extends Profiler
         $parenCount    = 0;
         $inString      = false;
         $stringChar    = '';
+        $selectPartLen = strlen($selectPart);
 
-        for ($i = 0; $i < strlen($selectPart); $i++) {
+        for ($i = 0; $i < $selectPartLen; $i++) {
             $char     = $selectPart[$i];
             $prevChar = $i === 0 ? '' : $selectPart[$i - 1];
 
@@ -271,8 +274,9 @@ class ExtendedProfiler extends Profiler
         $closePos   = $openPos + 1;
         $inString   = false;
         $stringChar = '';
+        $sqlLen     = strlen($sql);
 
-        while ($parenCount > 0 && $closePos < strlen($sql)) {
+        while ($parenCount > 0 && $closePos < $sqlLen) {
             $char     = $sql[$closePos];
             $prevChar = $closePos === 0 ? '' : $sql[$closePos - 1];
 

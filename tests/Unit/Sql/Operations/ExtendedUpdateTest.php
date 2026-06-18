@@ -12,6 +12,15 @@ describe('ExtendedUpdate', function () {
         expect($update)->toBeInstanceOf(ExtendedUpdate::class);
     });
 
+    it('constructs without prefix', function () {
+        $update = new ExtendedUpdate('users');
+
+        $reflection = new ReflectionAccessor($update);
+        $tableProperty = $reflection->getProperty('table');
+
+        expect($tableProperty)->toBe('users');
+    });
+
     it('adds prefix to string table in table', function () {
         $update = new ExtendedUpdate('test', 'prefix_');
 
@@ -34,5 +43,13 @@ describe('ExtendedUpdate', function () {
         $tableProperty = $reflection->getProperty('table');
 
         expect($tableProperty)->toBe('users');
+    });
+
+    it('supports set method', function () {
+        $update = new ExtendedUpdate('users', 'smf_');
+
+        $result = $update->set(['name' => 'John']);
+
+        expect($result)->toBeInstanceOf(ExtendedUpdate::class);
     });
 });
