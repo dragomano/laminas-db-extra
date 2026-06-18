@@ -80,11 +80,11 @@ class ExtendedTable extends CreateTable
 
             $this->constraints = $filteredConstraints;
 
-            $createSql = parent::getSqlString($adapterPlatform);
-
-            $this->constraints = $originalConstraints;
-
-            return $createSql;
+            try {
+                return parent::getSqlString($adapterPlatform);
+            } finally {
+                $this->constraints = $originalConstraints;
+            }
         }
 
         return parent::getSqlString($adapterPlatform);
