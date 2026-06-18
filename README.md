@@ -22,3 +22,7 @@
 ```bash
 composer require bugo/laminas-db-extra
 ```
+
+## Usage
+
+See examples in the [Light Portal repository](https://github.com/dragomano/Light-Portal/tree/master/src/Sources/LightPortal/Database)
