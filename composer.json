@@ -24,10 +24,10 @@
   "scripts": {
     "fix": "vendor/bin/php-cs-fixer fix",
     "check": "vendor/bin/rector process --dry-run --clear-cache",
-    "tests": "vendor/bin/pest --colors=always --display-warnings",
-    "tests-coverage": "vendor/bin/pest --colors=always --coverage --min=100",
-    "tests-coverage-clover": "vendor/bin/pest --colors=always --min=100 --coverage-clover coverage.xml",
-    "tests-coverage-html": "vendor/bin/pest --colors=always --min=100 --coverage-html coverage"
+    "test": "vendor/bin/pest --colors=always --display-warnings",
+    "test-coverage": "vendor/bin/pest --colors=always --coverage --min=100",
+    "test-coverage-clover": "vendor/bin/pest --colors=always --min=100 --coverage-clover coverage.xml",
+    "test-coverage-html": "vendor/bin/pest --colors=always --min=100 --coverage-html coverage"
   },
   "autoload": {
     "psr-4": {
