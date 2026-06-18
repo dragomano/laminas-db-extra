@@ -32,7 +32,7 @@ class ExtendedTable extends CreateTable
         return $this;
     }
 
-    public function addUniqueColumn(ColumnInterface $column, string $indexName = null): static
+    public function addUniqueColumn(ColumnInterface $column, ?string $indexName = null): static
     {
         $this->addColumn($column);
         $this->addUniqueKey($column->getName(), $indexName);
@@ -40,7 +40,7 @@ class ExtendedTable extends CreateTable
         return $this;
     }
 
-    public function addUniqueKey(string $column, string $name = null): static
+    public function addUniqueKey(string $column, ?string $name = null): static
     {
         $uk = new UniqueKey($column);
 
