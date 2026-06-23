@@ -199,7 +199,7 @@ describe('ExtendedSql', function () {
         expect($this->sql->execute($sqlObject))->toEqual(new ExtendedResult($result, $this->sql->getAdapter()));
     });
 
-    it('execute returns null when exception is thrown', function () {
+    it('execute throws exception when error occurs', function () {
         $sqlObject = mock(PreparableSqlInterface::class);
 
         $statementContainer = mock(StatementContainerInterface::class);
@@ -217,7 +217,7 @@ describe('ExtendedSql', function () {
             ->with($this->sql->getAdapter(), Mockery::type(StatementInterface::class))
             ->andReturn($statementContainer);
 
-        expect($this->sql->execute($sqlObject))->toBeNull();
+        expect(fn() => $this->sql->execute($sqlObject))->toThrow(Exception::class);
     });
 
     it('executes batch insert queries', function () {

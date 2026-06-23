@@ -35,5 +35,5 @@ interface ExtendedSqlInterface
 
     public function replace($table = null, array|string|null $returning = null): ExtendedReplace;
 
-    public function execute(PreparableSqlInterface $sqlObject): ?ExtendedResultInterface;
+    public function execute(PreparableSqlInterface $sqlObject): ExtendedResultInterface;
 }

@@ -134,7 +134,7 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
         return new ExtendedReplace($table, $this->prefix, $returning);
     }
 
-    public function execute(PreparableSqlInterface $sqlObject): ?ExtendedResultInterface
+    public function execute(PreparableSqlInterface $sqlObject): ExtendedResultInterface
     {
         try {
             if ($sqlObject instanceof ExtendedReplace) {
@@ -156,9 +156,9 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
             return new ExtendedResult($result, $this->adapter);
         } catch (Throwable $e) {
             $this->handleExecutionError($e);
-        }
 
-        return null;
+            throw $e;
+        }
     }
 
     protected function getMetadata(): MetadataInterface
