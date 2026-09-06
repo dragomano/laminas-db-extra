@@ -94,11 +94,12 @@ class ExtendedInsert extends Insert
         $quotedTable   = $platform->quoteIdentifier($this->table);
         $quotedColumns = array_map($platform->quoteIdentifier(...), $columns);
         $columnList    = implode(',', $quotedColumns);
+        $placeholders  = [];
+        $allValues     = [];
 
-        $placeholders = $allValues = [];
         foreach ($this->batchValues as $row) {
             $placeholders[] = '(' . str_repeat('?,', count($columns) - 1) . '?)';
-            $allValues = array_merge($allValues, array_values($row));
+            $allValues      = array_merge($allValues, array_values($row));
         }
 
         $sql = sprintf(
@@ -145,6 +146,7 @@ class ExtendedInsert extends Insert
     protected function getReturning(AdapterInterface $adapter): string
     {
         $platformName = $adapter->getPlatform()->getName();
+
         if (in_array($platformName, ['PostgreSQL', 'SQLite'], true) || $this->isMariaDb($adapter)) {
             if ($this->returning) {
                 $quoted = array_map($adapter->getPlatform()->quoteIdentifier(...), $this->returning);

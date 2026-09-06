@@ -25,8 +25,8 @@ class ExtendedReplace extends ExtendedInsert
 
         return match ($platform) {
             'MySQL', 'SQLite' => $this->executeReplaceInto($adapter),
-            'PostgreSQL' => $this->executeUpsert($adapter),
-            default => throw new RuntimeException("REPLACE operation not supported for platform: $platform"),
+            'PostgreSQL'      => $this->executeUpsert($adapter),
+            default           => throw new RuntimeException("REPLACE operation not supported for platform: $platform"),
         };
     }
 
@@ -40,15 +40,15 @@ class ExtendedReplace extends ExtendedInsert
 
         return match ($platform) {
             'MySQL', 'SQLite' => $this->executeBatchReplaceInto($adapter),
-            'PostgreSQL' => $this->executeBatchUpsert($adapter),
-            default => throw new RuntimeException("Batch REPLACE operation not supported for platform: $platform"),
+            'PostgreSQL'      => $this->executeBatchUpsert($adapter),
+            default           => throw new RuntimeException("Batch REPLACE operation not supported for platform: $platform"),
         };
     }
 
     protected function getQueryData(): array
     {
-        $columns = $this->getColumns();
-        $values  = $this->getValues();
+        $columns      = $this->getColumns();
+        $values       = $this->getValues();
         $placeholders = $this->buildPlaceholders(count($columns));
 
         return [$columns, $values, $placeholders];
@@ -56,12 +56,13 @@ class ExtendedReplace extends ExtendedInsert
 
     protected function getBatchQueryData(): array
     {
-        $columns = array_keys($this->batchValues[0]);
-        $placeholders = $allValues = [];
+        $columns      = array_keys($this->batchValues[0]);
+        $placeholders = [];
+        $allValues    = [];
 
         foreach ($this->batchValues as $row) {
             $placeholders[] = $this->buildPlaceholders(count($columns));
-            $allValues = array_merge($allValues, array_values($row));
+            $allValues      = array_merge($allValues, array_values($row));
         }
 
         return [$columns, $placeholders, $allValues];
@@ -97,6 +98,7 @@ class ExtendedReplace extends ExtendedInsert
     private function executeReplaceInto(AdapterInterface $adapter): ResultInterface
     {
         [$columns, $values, $placeholders] = $this->getQueryData();
+
         $columnList = $this->buildColumnList($adapter, $columns);
 
         $table = $adapter->getPlatform()->quoteIdentifier($this->table);
@@ -115,6 +117,7 @@ class ExtendedReplace extends ExtendedInsert
     private function executeUpsert(AdapterInterface $adapter): ResultInterface
     {
         [$columns, $values, $placeholders] = $this->getQueryData();
+
         $columnList = $this->buildColumnList($adapter, $columns);
 
         $updateClause = $this->buildUpdateClause($adapter, $columns);
@@ -141,6 +144,7 @@ class ExtendedReplace extends ExtendedInsert
     private function executeBatchReplaceInto(AdapterInterface $adapter): ResultInterface
     {
         [$columns, $placeholders, $allValues] = $this->getBatchQueryData();
+
         $columnList = $this->buildColumnList($adapter, $columns);
 
         $table = $adapter->getPlatform()->quoteIdentifier($this->table);
@@ -162,6 +166,7 @@ class ExtendedReplace extends ExtendedInsert
     private function executeBatchUpsert(AdapterInterface $adapter): ResultInterface
     {
         [$columns, $placeholders, $allValues] = $this->getBatchQueryData();
+
         $columnList = $this->buildColumnList($adapter, $columns);
 
         $updateClause = $this->buildUpdateClause($adapter, $columns);

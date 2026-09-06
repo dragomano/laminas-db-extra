@@ -25,8 +25,7 @@ class ExtendedAdapter extends Adapter implements ExtendedAdapterInterface
 
     public function getVersion(): string
     {
-        $query = $this->getTitle() === 'SQLite' ? 'SELECT sqlite_version() AS version' : 'SELECT VERSION() AS version';
-
+        $query  = $this->getTitle() === 'SQLite' ? 'SELECT sqlite_version() AS version' : 'SELECT VERSION() AS version';
         $result = $this->query($query, self::QUERY_MODE_EXECUTE);
 
         return $result->current()['version'];

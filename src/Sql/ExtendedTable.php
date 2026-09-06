@@ -27,6 +27,7 @@ class ExtendedTable extends CreateTable
     public function addPrimaryKey(string $column): static
     {
         $pk = new PrimaryKey($column);
+
         $this->addConstraint($pk);
 
         return $this;
@@ -56,6 +57,7 @@ class ExtendedTable extends CreateTable
     public function addIndex(string $name, array $columns): static
     {
         $index = new Index($columns, $name);
+
         $this->addConstraint($index);
 
         return $this;
@@ -63,12 +65,13 @@ class ExtendedTable extends CreateTable
 
     public function getSqlString(?PlatformInterface $adapterPlatform = null): string
     {
-        $platform = $adapterPlatform ?? new DefaultAdapterPlatform();
+        $platform     = $adapterPlatform ?? new DefaultAdapterPlatform();
         $platformName = strtolower($platform->getName());
 
         if (in_array($platformName, ['sqlite', 'postgresql'], true)) {
-            $originalConstraints = $this->constraints;
-            $filteredConstraints = $this->separateIndexes = [];
+            $originalConstraints   = $this->constraints;
+            $filteredConstraints   = [];
+            $this->separateIndexes = [];
 
             foreach ($this->constraints as $constraint) {
                 if ($constraint instanceof Index) {
@@ -92,7 +95,7 @@ class ExtendedTable extends CreateTable
 
     public function getIndexSqlStatements(?PlatformInterface $adapterPlatform = null): array
     {
-        $platform = $adapterPlatform ?? new DefaultAdapterPlatform();
+        $platform     = $adapterPlatform ?? new DefaultAdapterPlatform();
         $platformName = strtolower($platform->getName());
 
         if (! in_array($platformName, ['sqlite', 'postgresql'], true)) {
@@ -113,7 +116,7 @@ class ExtendedTable extends CreateTable
             $tableName = $platform->quoteIdentifier($this->table);
 
             $quotedColumns = array_map($platform->quoteIdentifier(...), $index->getColumns());
-            $columnList = implode(', ', $quotedColumns);
+            $columnList    = implode(', ', $quotedColumns);
 
             $indexStatements[] = /** @lang text */ "CREATE INDEX $indexName ON $tableName ($columnList)";
         }

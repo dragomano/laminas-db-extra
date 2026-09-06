@@ -63,6 +63,7 @@ abstract class AbstractTableCreator implements TableCreatorInterface
         }
 
         $dropTable = new DropTable($this->getFullTableName());
+
         $this->executeSql($dropTable);
     }
 
@@ -103,6 +104,7 @@ abstract class AbstractTableCreator implements TableCreatorInterface
             }
 
             $insert->columns($columns)->values($values);
+
             $this->sql->execute($insert);
         }
     }

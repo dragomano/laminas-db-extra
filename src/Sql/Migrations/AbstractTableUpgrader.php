@@ -60,8 +60,8 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
     protected function executeSql(SqlInterface $builder): void
     {
         $sqlString = $this->sql->buildSqlString($builder);
+        $platform  = $this->sql->getAdapter()->getTitle();
 
-        $platform = $this->sql->getAdapter()->getTitle();
         if ($platform === 'PostgreSQL') {
             $sqlString = preg_replace(
                 '/\b(INTEGER|SMALLINT|BIGINT|INT)\(\d+\)/i',
@@ -185,7 +185,8 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $fullTableName = $this->getFullTableName();
         $quotedTable   = $platform->quoteIdentifier($fullTableName);
         $columns       = $this->query("PRAGMA table_info($quotedTable)");
-        $columnNames   = $columnDefs = [];
+        $columnNames   = [];
+        $columnDefs    = [];
 
         foreach ($columns as $column) {
             if ($column['name'] === $columnName) {

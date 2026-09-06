@@ -35,6 +35,7 @@ class AutoIncrementInteger extends UnsignedInteger
     protected function setTypeToSerial(): void
     {
         $reflection = new ReflectionClass($this);
+
         $typeProp = $reflection->getParentClass()->getProperty('type');
         $typeProp->setValue($this, 'SERIAL');
     }

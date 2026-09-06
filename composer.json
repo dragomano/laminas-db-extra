@@ -12,18 +12,19 @@
   "require": {
     "php": "^8.2",
     "ext-pdo": "*",
-    "laminas/laminas-db": "^2.20"
+    "laminas/laminas-db": "^2.22"
   },
   "require-dev": {
-    "dg/bypass-finals": "^1.9",
-    "friendsofphp/php-cs-fixer": "^3.94",
-    "mockery/mockery": "dev-bugfix/spy-generics",
-    "pestphp/pest": "^3.8|^4.3",
-    "rector/rector": "^2.3"
+    "dg/bypass-finals": "^1.11",
+    "friendsofphp/php-cs-fixer": "^3.95",
+    "mockery/mockery": "^1.6.15",
+    "pestphp/pest": "^3.8|^4.7",
+    "rector/rector": "^2.6"
   },
   "scripts": {
     "fix": "vendor/bin/php-cs-fixer fix",
     "check": "vendor/bin/rector process --dry-run --clear-cache",
+    "rector": "vendor/bin/rector process",
     "test": "vendor/bin/pest --colors=always --display-warnings",
     "test-coverage": "vendor/bin/pest --colors=always --coverage --min=100",
     "test-coverage-clover": "vendor/bin/pest --colors=always --min=100 --coverage-clover coverage.xml",

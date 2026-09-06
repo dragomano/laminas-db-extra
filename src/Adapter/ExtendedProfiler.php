@@ -130,13 +130,13 @@ class ExtendedProfiler extends Profiler
             '/(SELECT)\s+(.*?)(\s+FROM)/is',
             function ($matches) use ($indent, $subIndent) {
                 $selectPart = trim($matches[2]);
-                $columns = $this->splitColumnsSmart($selectPart);
+                $columns    = $this->splitColumnsSmart($selectPart);
 
                 if (count($columns) <= 2 && strlen($selectPart) < self::MAX_SELECT_LENGTH_FOR_FORMATTING) {
                     return $indent . $matches[1] . ' ' . $selectPart . $matches[3];
                 }
 
-                $formatted = $indent . $matches[1] . "\n";
+                $formatted  = $indent . $matches[1] . "\n";
                 $formatted .= $subIndent . implode(",\n" . $subIndent, $columns);
 
                 return $formatted . $matches[3];
