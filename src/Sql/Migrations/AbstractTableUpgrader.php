@@ -15,6 +15,7 @@ use Laminas\Db\Sql\Ddl\Column\ColumnInterface;
 use Laminas\Db\Sql\Ddl\Column\Integer;
 use Laminas\Db\Sql\Ddl\Column\Varchar;
 use Laminas\Db\Sql\SqlInterface;
+use Throwable;
 
 abstract class AbstractTableUpgrader implements TableUpgraderInterface
 {
@@ -140,6 +141,8 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
     {
         if ($this->isSqlite()) {
             $this->dropColumnSqlite($column);
+
+            return;
         }
 
         $this->alterColumn('drop', $column);
@@ -185,46 +188,166 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $fullTableName = $this->getFullTableName();
         $quotedTable   = $platform->quoteIdentifier($fullTableName);
         $columns       = $this->query("PRAGMA table_info($quotedTable)");
-        $columnNames   = [];
-        $columnDefs    = [];
+
+        if ($columns === null) {
+            return;
+        }
+
+        $remainingColumns = [];
+        $columnExists     = false;
 
         foreach ($columns as $column) {
             if ($column['name'] === $columnName) {
+                $columnExists = true;
+
                 continue;
             }
 
-            $columnNames[] = $column['name'];
+            $remainingColumns[] = $column;
+        }
 
-            $def = $column['name'] . ' ' . $column['type'];
+        if (! $columnExists || $remainingColumns === []) {
+            return;
+        }
+
+        $pkColumns = [];
+        foreach ($remainingColumns as $column) {
+            if (! empty($column['pk'])) {
+                $pkColumns[(int) $column['pk']] = $column['name'];
+            }
+        }
+
+        ksort($pkColumns);
+
+        $hasCompositePk = count($pkColumns) > 1;
+
+        $hasAutoIncrement = ! $hasCompositePk
+            && count($pkColumns) === 1
+            && $this->hasSqliteAutoIncrement($fullTableName);
+
+        $columnNames = [];
+        $columnDefs  = [];
+
+        foreach ($remainingColumns as $column) {
+            $quotedColumn  = $platform->quoteIdentifier($column['name']);
+            $columnNames[] = $quotedColumn;
+
+            $type = $column['type'] !== '' ? ' ' . $column['type'] : '';
+            $def  = $quotedColumn . $type;
+
             if ($column['notnull']) {
                 $def .= ' NOT NULL';
             }
 
             if ($column['dflt_value'] !== null) {
-                $def .= ' DEFAULT ' . $this->sql->getAdapter()->getPlatform()->quoteValue($column['dflt_value']);
+                $def .= ' DEFAULT ' . $column['dflt_value'];
             }
 
-            if ($column['pk']) {
+            if (! $hasCompositePk && ! empty($column['pk'])) {
                 $def .= ' PRIMARY KEY';
+                if (strcasecmp((string) $column['type'], 'INTEGER') === 0 && $hasAutoIncrement) {
+                    $def .= ' AUTOINCREMENT';
+                }
             }
 
             $columnDefs[] = $def;
         }
 
-        $tempTable  = $fullTableName . '_temp_' . time();
-        $quotedTemp = $platform->quoteIdentifier($tempTable);
-        $columns    = implode(', ', $columnDefs);
+        if ($hasCompositePk) {
+            $quotedPkColumns = array_map($platform->quoteIdentifier(...), $pkColumns);
+            $columnDefs[]    = 'PRIMARY KEY (' . implode(', ', $quotedPkColumns) . ')';
+        }
 
-        $this->query(/** @lang text */ "CREATE TABLE $quotedTemp ($columns)");
+        $indexSqls = $this->getSqlitePreservedIndexes($fullTableName, $columnName);
 
+        $tempTable     = $fullTableName . '_temp_' . str_replace('.', '_', uniqid('', true));
+        $quotedTemp    = $platform->quoteIdentifier($tempTable);
+        $definitions   = implode(', ', $columnDefs);
         $selectColumns = implode(', ', $columnNames);
 
-        $this->query(/** @lang text */ "INSERT INTO $quotedTemp ($selectColumns) SELECT $selectColumns FROM $quotedTable");
-        $this->query(/** @lang text */ "DROP TABLE $quotedTable");
+        $transaction = $this->sql->getTransaction();
+        $transaction->begin();
 
-        $quotedTableName = $platform->quoteIdentifier($this->tableName);
+        try {
+            $this->query(/** @lang text */ "CREATE TABLE $quotedTemp ($definitions)");
+            $this->query(/** @lang text */ "INSERT INTO $quotedTemp ($selectColumns) SELECT $selectColumns FROM $quotedTable");
+            $this->query(/** @lang text */ "DROP TABLE $quotedTable");
+            $this->query(/** @lang text */ "ALTER TABLE $quotedTemp RENAME TO $quotedTable");
 
-        $this->query(/** @lang text */ "ALTER TABLE $quotedTemp RENAME TO $quotedTableName");
+            foreach ($indexSqls as $indexSql) {
+                $this->query($indexSql);
+            }
+
+            $transaction->commit();
+        } catch (Throwable $e) {
+            $transaction->rollback();
+
+            throw $e;
+        }
+    }
+
+    protected function hasSqliteAutoIncrement(string $tableName): bool
+    {
+        $platform        = $this->sql->getAdapter()->getPlatform();
+        $quotedTableName = $platform->quoteValue($tableName);
+        $result          = $this->query(/** @lang text */ "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $quotedTableName");
+
+        if ($result === null) {
+            return false;
+        }
+
+        foreach ($result as $row) {
+            if (isset($row['sql']) && preg_match('/\bAUTOINCREMENT\b/i', (string) $row['sql']) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    protected function getSqlitePreservedIndexes(string $tableName, string $droppedColumn): array
+    {
+        $platform        = $this->sql->getAdapter()->getPlatform();
+        $quotedTableName = $platform->quoteValue($tableName);
+        $indexes         = $this->query(/** @lang text */ "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = $quotedTableName AND sql IS NOT NULL");
+
+        if ($indexes === null) {
+            return [];
+        }
+
+        $preserved = [];
+        foreach ($indexes as $index) {
+            $quotedIndexName = $platform->quoteIdentifier($index['name']);
+            $indexColumns    = $this->query("PRAGMA index_info($quotedIndexName)");
+
+            if ($indexColumns === null) {
+                continue;
+            }
+
+            $usesDroppedColumn = false;
+            foreach ($indexColumns as $indexColumn) {
+                if (($indexColumn['name'] ?? null) === $droppedColumn) {
+                    $usesDroppedColumn = true;
+
+                    break;
+                }
+
+                if (($indexColumn['name'] ?? null) === null && ! empty($index['sql'])) {
+                    $afterTable = strstr((string) $index['sql'], '(');
+                    if ($afterTable !== false && preg_match('/\b' . preg_quote($droppedColumn, '/') . '\b/i', $afterTable) === 1) {
+                        $usesDroppedColumn = true;
+
+                        break;
+                    }
+                }
+            }
+
+            if (! $usesDroppedColumn && ! empty($index['sql'])) {
+                $preserved[] = $index['sql'];
+            }
+        }
+
+        return $preserved;
     }
 
     protected function query(string $sql): ResultSet|StatementInterface|iterable|null
