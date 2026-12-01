@@ -139,9 +139,9 @@ describe('ExtendedSql', function () {
             ->and($this->sql->tableExists('lp_nonexistent'))->toBeFalse();
     });
 
-    it('checks if column exists', function () {
+    it('checks if column exists when query returns iterable ResultInterface directly', function () {
         $result = mock(ResultInterface::class);
-        $result->shouldReceive('execute')->andReturn($result);
+        $result->shouldNotReceive('execute');
 
         $platform = $this->sql->getAdapter()->getPlatform();
         $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
@@ -173,6 +173,39 @@ describe('ExtendedSql', function () {
 
         expect($this->sql->columnExists('lp_blocks', 'title'))->toBeTrue()
             ->and($this->sql->columnExists('lp_blocks', 'nonexistent'))->toBeFalse();
+    });
+
+    it('checks if column exists when query returns StatementInterface', function () {
+        $result = new ArrayIterator([
+            ['name' => 'block_id'],
+            ['name' => 'title'],
+        ]);
+
+        $statement = mock(StatementInterface::class);
+        $statement->shouldReceive('execute')->twice()->andReturn($result);
+
+        $platform = $this->sql->getAdapter()->getPlatform();
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
+
+        $this->sql->getAdapter()
+            ->shouldReceive('query')
+            ->with('PRAGMA table_info("smf_lp_blocks")', Adapter::QUERY_MODE_EXECUTE)
+            ->andReturn($statement);
+
+        expect($this->sql->columnExists('lp_blocks', 'title'))->toBeTrue()
+            ->and($this->sql->columnExists('lp_blocks', 'nonexistent'))->toBeFalse();
+    });
+
+    it('columnExists returns false when SQLite PRAGMA returns non-iterable', function () {
+        $platform = $this->sql->getAdapter()->getPlatform();
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
+
+        $this->sql->getAdapter()
+            ->shouldReceive('query')
+            ->with('PRAGMA table_info("smf_lp_blocks")', Adapter::QUERY_MODE_EXECUTE)
+            ->andReturn(null);
+
+        expect($this->sql->columnExists('lp_blocks', 'title'))->toBeFalse();
     });
 
     it('executes queries', function () {
@@ -408,6 +441,7 @@ describe('ExtendedSql', function () {
     it('columnExists returns false when PRAGMA throws exception for SQLite', function () {
         $platform = mock(PlatformInterface::class);
         $platform->shouldReceive('getName')->andReturn('SQLite');
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
 
         $adapter = mock(ExtendedAdapterInterface::class);
         $adapter->shouldReceive('getPrefix')->andReturn('smf_');
@@ -418,16 +452,49 @@ describe('ExtendedSql', function () {
         $driver->shouldReceive('getDatabasePlatformName')->andReturn('SQLite');
         $adapter->shouldReceive('getDriver')->andReturn($driver);
 
-        $result = mock(ResultInterface::class);
-        $result->shouldReceive('execute')->andThrow(new Exception('PRAGMA error'));
-
         $adapter->shouldReceive('query')
-            ->with('PRAGMA table_info(smf_users)', Adapter::QUERY_MODE_EXECUTE)
-            ->andReturn($result);
+            ->with('PRAGMA table_info("smf_users")', Adapter::QUERY_MODE_EXECUTE)
+            ->andThrow(new Exception('PRAGMA error'));
 
         $sql = new ExtendedSql($adapter);
 
         expect($sql->columnExists('users', 'username'))->toBeFalse();
+    });
+
+    it('tableExists and columnExists do not swallow fatal Error instances', function () {
+        $platform = mock(PlatformInterface::class);
+        $platform->shouldReceive('getName')->andReturn('SQLite');
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldReceive('getPrefix')->andReturn('smf_');
+        $adapter->shouldReceive('getPlatform')->andReturn($platform);
+        $adapter->shouldReceive('getTitle')->andReturn('SQLite');
+
+        $adapter->shouldReceive('query')->andThrow(new Error('Fatal error'));
+
+        $sql = new ExtendedSql($adapter);
+
+        expect(fn() => $sql->tableExists('users'))->toThrow(Error::class, 'Fatal error')
+            ->and(fn() => $sql->columnExists('users', 'id'))->toThrow(Error::class, 'Fatal error');
+    });
+
+    it('checks tableExists and columnExists on real SQLite database with prefix', function () {
+        $adapter = new Laminas\Db\Extra\Adapter\ExtendedAdapter([
+            'driver'   => 'Pdo_Sqlite',
+            'database' => ':memory:',
+            'prefix'   => 'smf_',
+        ]);
+
+        $adapter->query(/** @lang text */ 'CREATE TABLE smf_users (id INTEGER PRIMARY KEY, username VARCHAR(50))', Adapter::QUERY_MODE_EXECUTE);
+
+        $sql = new ExtendedSql($adapter);
+
+        expect($sql->tableExists('users'))->toBeTrue()
+            ->and($sql->tableExists('missing'))->toBeFalse()
+            ->and($sql->columnExists('users', 'username'))->toBeTrue()
+            ->and($sql->columnExists('users', 'nonexistent'))->toBeFalse()
+            ->and($sql->columnExists('missing', 'id'))->toBeFalse();
     });
 
     it('getMetadata calls MetadataFactory when metadata is not set', function () {

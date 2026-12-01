@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Sql;
 
+use Exception;
 use Laminas\Db\Adapter\Adapter;
+use Laminas\Db\Adapter\Driver\StatementInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
 use Laminas\Db\Extra\Result\ExtendedResult;
 use Laminas\Db\Extra\Result\ExtendedResultInterface;
@@ -58,7 +60,7 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
             $metadata = $this->getMetadata();
 
             return in_array($tableName, $metadata->getTableNames(), true);
-        } catch (Throwable) {
+        } catch (Exception) {
             return false;
         }
     }
@@ -71,12 +73,18 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
             try {
                 $quotedTable = $this->adapter->getPlatform()->quoteIdentifier($tableName);
 
-                $statement = $this->adapter->query(
+                $result = $this->adapter->query(
                     "PRAGMA table_info($quotedTable)",
                     Adapter::QUERY_MODE_EXECUTE
                 );
 
-                $result = $statement->execute();
+                if ($result instanceof StatementInterface) {
+                    $result = $result->execute();
+                }
+
+                if (! is_iterable($result)) {
+                    return false;
+                }
 
                 foreach ($result as $row) {
                     if ($row['name'] === $column) {
@@ -85,7 +93,7 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
                 }
 
                 return false;
-            } catch (Throwable) {
+            } catch (Exception) {
                 return false;
             }
         }
@@ -94,7 +102,7 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
             $metadata = $this->getMetadata();
 
             return in_array($column, $metadata->getColumnNames($tableName), true);
-        } catch (Throwable) {
+        } catch (Exception) {
             return false;
         }
     }
