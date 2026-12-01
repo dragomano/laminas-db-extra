@@ -14,8 +14,20 @@ class ResultSetWrapper implements ResultInterface
 
     public function __construct(private readonly ResultSet $resultSet) {}
 
-    public function getGeneratedValue(string $name = 'id'): null
+    public function getGeneratedValue(string $name = 'id'): mixed
     {
+        if ($this->resultSet->getDataSource() === null) {
+            return null;
+        }
+
+        $this->rewind();
+
+        $row = $this->current();
+
+        if ($row && isset($row[$name])) {
+            return $row[$name];
+        }
+
         return null;
     }
 
@@ -26,6 +38,10 @@ class ResultSetWrapper implements ResultInterface
 
     public function current(): array|ArrayObject|null
     {
+        if ($this->resultSet->getDataSource() === null) {
+            return null;
+        }
+
         return $this->resultSet->current();
     }
 
@@ -47,7 +63,10 @@ class ResultSetWrapper implements ResultInterface
 
     public function rewind(): void
     {
-        $this->resultSet->rewind();
+        if ($this->resultSet->getDataSource() !== null) {
+            $this->resultSet->rewind();
+        }
+
         $this->position = 0;
     }
 

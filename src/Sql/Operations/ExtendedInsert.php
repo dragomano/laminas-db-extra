@@ -9,7 +9,10 @@ use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Result\ResultSetWrapper;
 use Laminas\Db\ResultSet\ResultSet;
+use Laminas\Db\Sql\Exception\InvalidArgumentException;
+use Laminas\Db\Sql\ExpressionInterface;
 use Laminas\Db\Sql\Insert;
+use Laminas\Db\Sql\SqlInterface;
 
 class ExtendedInsert extends Insert
 {
@@ -60,22 +63,42 @@ class ExtendedInsert extends Insert
 
     public function executeInsert(AdapterInterface $adapter): ResultInterface
     {
+        if (empty($this->table)) {
+            throw new InvalidArgumentException('Table name must be specified for INSERT');
+        }
+
+        if ($this->select !== null || $this->hasSqlExpressions($this->getValues())) {
+            $statement = $adapter->createStatement();
+
+            $this->prepareStatement($adapter, $statement);
+
+            $returning = $this->getReturning($adapter);
+            if ($returning !== '') {
+                $statement->setSql($statement->getSql() . $returning);
+            }
+
+            return $statement->execute();
+        }
+
         $columns = $this->getColumns();
         $values  = $this->getValues();
 
-        $platform      = $adapter->getPlatform();
-        $quotedTable   = $platform->quoteIdentifier($this->table);
-        $quotedColumns = array_map($platform->quoteIdentifier(...), $columns);
-        $columnList    = implode(',', $quotedColumns);
-        $placeholders  = implode(',', array_fill(0, count($values), '?'));
+        if ($columns === []) {
+            throw new InvalidArgumentException('Columns and values must be specified for INSERT');
+        }
+
+        $platform     = $adapter->getPlatform();
+        $quotedTable  = $platform->quoteIdentifier($this->table);
+        $columnList   = $this->buildColumnList($adapter, $columns);
+        $placeholders = $this->buildPlaceholders(count($values));
 
         $sql = sprintf(
             /** @lang text */
-            'INSERT INTO %s (%s) VALUES (%s)%s',
+            'INSERT INTO %s (%s) VALUES %s%s',
             $quotedTable,
             $columnList,
             $placeholders,
-            $this->isMariaDb($adapter) ? '' : $this->getReturning($adapter)
+            $this->getReturning($adapter)
         );
 
         $stmt = $adapter->createStatement($sql, array_values($values));
@@ -86,21 +109,14 @@ class ExtendedInsert extends Insert
     public function executeBatch(AdapterInterface $adapter): ResultInterface
     {
         if (empty($this->batchValues)) {
-            return $adapter->query('SELECT 1 WHERE 0 = 1', []);
+            return $this->executeEmptyBatch($adapter);
         }
 
-        $platform      = $adapter->getPlatform();
-        $columns       = array_keys($this->batchValues[0]);
-        $quotedTable   = $platform->quoteIdentifier($this->table);
-        $quotedColumns = array_map($platform->quoteIdentifier(...), $columns);
-        $columnList    = implode(',', $quotedColumns);
-        $placeholders  = [];
-        $allValues     = [];
+        [$columns, $placeholders, $allValues] = $this->getBatchQueryData();
 
-        foreach ($this->batchValues as $row) {
-            $placeholders[] = '(' . str_repeat('?,', count($columns) - 1) . '?)';
-            $allValues      = array_merge($allValues, array_values($row));
-        }
+        $platform    = $adapter->getPlatform();
+        $quotedTable = $platform->quoteIdentifier($this->table);
+        $columnList  = $this->buildColumnList($adapter, $columns);
 
         $sql = sprintf(
             /** @lang text */
@@ -118,15 +134,80 @@ class ExtendedInsert extends Insert
         return $this->wrapResultIfNeeded($queryResult);
     }
 
+    protected function executeEmptyBatch(AdapterInterface $adapter): ResultInterface
+    {
+        $result = $adapter->query('SELECT 1 WHERE 0 = 1', []);
+
+        $this->resetBatch();
+
+        return $this->wrapResultIfNeeded($result);
+    }
+
+    protected function getBatchQueryData(): array
+    {
+        $rows     = array_values($this->batchValues);
+        $firstRow = $rows[0];
+
+        if (! is_array($firstRow) || $firstRow === []) {
+            throw new InvalidArgumentException('Batch rows must be non-empty arrays');
+        }
+
+        $columns      = array_keys($firstRow);
+        $columnCount  = count($columns);
+        $placeholders = [];
+        $allValues    = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row) || count($row) !== $columnCount) {
+                throw new InvalidArgumentException('All batch rows must have the same columns');
+            }
+
+            $placeholders[] = $this->buildPlaceholders($columnCount);
+
+            foreach ($columns as $column) {
+                if (! array_key_exists($column, $row)) {
+                    throw new InvalidArgumentException("Missing column '$column' in batch row");
+                }
+
+                $allValues[] = $row[$column];
+            }
+        }
+
+        return [$columns, $placeholders, $allValues];
+    }
+
+    protected function buildPlaceholders(int $count): string
+    {
+        return '(' . implode(',', array_fill(0, $count, '?')) . ')';
+    }
+
+    protected function buildColumnList(AdapterInterface $adapter, array $columns): string
+    {
+        $quotedColumns = array_map($adapter->getPlatform()->quoteIdentifier(...), $columns);
+
+        return implode(',', $quotedColumns);
+    }
+
+    protected function hasSqlExpressions(array $values): bool
+    {
+        foreach ($values as $value) {
+            if ($value instanceof ExpressionInterface || $value instanceof SqlInterface) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     protected function resetBatch(): void
     {
         $this->batchValues = [];
         $this->isBatchMode = false;
     }
 
-    protected function wrapResultIfNeeded(ResultInterface|ResultSet $result): ResultInterface|ResultSet
+    protected function wrapResultIfNeeded(ResultInterface|ResultSet $result): ResultInterface
     {
-        if ($this->returning && $result instanceof ResultSet) {
+        if ($result instanceof ResultSet) {
             return new ResultSetWrapper($result);
         }
 

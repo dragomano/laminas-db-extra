@@ -141,18 +141,29 @@ describe('ExtendedResult', function () {
         expect($extendedResult->getFieldCount())->toBe(3);
     });
 
-    it('returns generated value from result for non-postgresql', function () {
+    it('returns generated value from result for non-query result', function () {
         $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
         $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(42);
 
         $adapter = mock(ExtendedAdapterInterface::class);
-        $driver = mock(Laminas\Db\Adapter\Driver\DriverInterface::class);
-        $driver->shouldReceive('getDatabasePlatformName')->andReturn('Mysql');
-        $adapter->shouldReceive('getDriver')->andReturn($driver);
 
         $extendedResult = new ExtendedResult($result, $adapter);
 
         expect($extendedResult->getGeneratedValue())->toBe(42);
+    });
+
+    it('returns generated value from query result for any driver such as SQLite or MariaDB', function () {
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(true);
+        $result->shouldReceive('rewind')->once();
+        $result->shouldReceive('current')->andReturn(['id' => 77]);
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValue())->toBe(77);
     });
 
     it('returns generated value from result row for postgresql', function () {
@@ -430,11 +441,22 @@ describe('ResultSetWrapper', function () {
         expect($wrapper)->toBeInstanceOf(ResultSetWrapper::class);
     });
 
-    it('returns null for getGeneratedValue', function () {
+    it('returns null for getGeneratedValue on uninitialized result set', function () {
         $resultSet = new ResultSet();
         $wrapper = new ResultSetWrapper($resultSet);
 
-        expect($wrapper->getGeneratedValue())->toBeNull();
+        expect($wrapper->getGeneratedValue())->toBeNull()
+            ->and($wrapper->current())->toBeNull();
+    });
+
+    it('returns generated value from initialized result set', function () {
+        $resultSet = new ResultSet();
+        $resultSet->initialize(new ArrayIterator([['id' => 15, 'name' => 'test']]));
+
+        $wrapper = new ResultSetWrapper($resultSet);
+
+        expect($wrapper->getGeneratedValue())->toBe(15)
+            ->and($wrapper->getGeneratedValue('missing'))->toBeNull();
     });
 
     it('returns count from result set', function () {

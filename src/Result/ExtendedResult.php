@@ -18,16 +18,13 @@ readonly class ExtendedResult implements ExtendedResultInterface
 
     public function getGeneratedValue(string $name = 'id')
     {
-        $driver = strtolower($this->adapter->getDriver()->getDatabasePlatformName());
+        if ($this->result->isQueryResult()) {
+            $this->result->rewind();
 
-        if ($driver === 'postgresql') {
-            if ($this->result->isQueryResult()) {
-                $this->result->rewind();
-                $row = $this->result->current();
+            $row = $this->result->current();
 
-                if ($row && isset($row[$name])) {
-                    return $row[$name];
-                }
+            if ($row && isset($row[$name])) {
+                return $row[$name];
             }
         }
 

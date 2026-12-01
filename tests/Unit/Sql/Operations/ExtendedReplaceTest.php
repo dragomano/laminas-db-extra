@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\AdapterInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
+use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Result\ResultSetWrapper;
+use Laminas\Db\Extra\Sql\ExtendedSql;
 use Laminas\Db\Extra\Sql\Operations\ExtendedReplace;
 use Laminas\Db\ResultSet\ResultSet;
 use Tests\ReflectionAccessor;
@@ -33,9 +36,8 @@ describe('ExtendedReplace', function () {
         });
 
         it('supports table prefixes', function () {
-            $replace = new ExtendedReplace('test', 'prefix_');
-
-            $reflection = new ReflectionAccessor($replace);
+            $replace       = new ExtendedReplace('test', 'prefix_');
+            $reflection    = new ReflectionAccessor($replace);
             $tableProperty = $reflection->getProperty('table');
 
             expect($tableProperty)->toBe('prefix_test');
@@ -44,7 +46,7 @@ describe('ExtendedReplace', function () {
 
     describe('setConflictKeys', function () {
         it('sets conflict keys and returns self', function () {
-            $keys = ['id', 'name'];
+            $keys   = ['id', 'name'];
             $result = $this->replace->setConflictKeys($keys);
 
             expect($result)->toBe($this->replace);
@@ -249,7 +251,55 @@ describe('ExtendedReplace', function () {
 
             $result = $this->replace->batch($batchData)->executeBatchReplace($this->adapter);
 
-            expect($result)->toBe($this->result);
+            expect($result)->toBe($this->result)
+                ->and($this->replace->isBatch())->toBeFalse();
+        });
+
+        it('wraps ResultSet and resets batch mode for empty batch replace', function () {
+            $replace   = new ExtendedReplace('test_table');
+            $resultSet = new ResultSet();
+
+            $this->adapter->shouldReceive('query')
+                ->once()
+                ->with('SELECT 1 WHERE 0 = 1', [])
+                ->andReturn($resultSet);
+
+            $result = $replace->batch([])->executeBatchReplace($this->adapter);
+
+            expect($result)->toBeInstanceOf(ResultSetWrapper::class)
+                ->and($replace->isBatch())->toBeFalse();
+        });
+
+        it('executes single and batch replace with RETURNING on real SQLite', function () {
+            $adapter = new ExtendedAdapter([
+                'driver'   => 'Pdo_Sqlite',
+                'database' => ':memory:',
+                'prefix'   => 'smf_',
+            ]);
+
+            $adapter->query(
+                /** @lang text */ 'CREATE TABLE smf_tags (tag_id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT UNIQUE, name TEXT)',
+                Adapter::QUERY_MODE_EXECUTE,
+            );
+
+            $sql = new ExtendedSql($adapter);
+
+            $singleReplace = $sql->replace('tags', 'tag_id')->values([
+                'slug' => 'php',
+                'name' => 'PHP',
+            ]);
+
+            $singleResult = $sql->execute($singleReplace);
+            expect($singleResult->getGeneratedValue('tag_id'))->toBe(1);
+
+            $batchReplace = $sql->replace('tags', 'tag_id')->batch([
+                ['slug' => 'php', 'name' => 'PHP 8'],
+                ['slug' => 'sql', 'name' => 'SQL'],
+            ]);
+
+            $batchResult = $sql->execute($batchReplace);
+            expect($batchResult->getGeneratedValues('tag_id'))->toBe([2, 3])
+                ->and($batchReplace->isBatch())->toBeFalse();
         });
 
         it('executes batch UPSERT for PostgreSQL', function () {
@@ -257,6 +307,7 @@ describe('ExtendedReplace', function () {
                 ['id' => 1, 'name' => 'John Doe', 'email' => 'john@example.com'],
                 ['id' => 2, 'name' => 'Jane Doe', 'email' => 'jane@example.com'],
             ];
+
             $this->replace->into('test_table');
 
             $this->platform->shouldReceive('getName')->andReturn('PostgreSQL');
@@ -277,7 +328,8 @@ describe('ExtendedReplace', function () {
 
             $result = $this->replace->batch($batchData)->executeBatchReplace($this->adapter);
 
-            expect($result)->toBe($this->result);
+            expect($result)->toBe($this->result)
+                ->and($this->replace->isBatch())->toBeFalse();
         });
 
         it('throws exception for unsupported platform in batch mode', function () {
@@ -285,6 +337,7 @@ describe('ExtendedReplace', function () {
                 ['id' => 1, 'name' => 'John Doe', 'email' => 'john@example.com'],
                 ['id' => 2, 'name' => 'Jane Doe', 'email' => 'jane@example.com'],
             ];
+
             $this->replace->into('test_table');
 
             $this->platform->shouldReceive('getName')->andReturn('Oracle');
@@ -301,6 +354,7 @@ describe('ExtendedReplace', function () {
                 ['id' => 1, 'name' => 'John Doe', 'email' => 'john@example.com'],
                 ['id' => 2, 'name' => 'Jane Doe', 'email' => 'jane@example.com'],
             ];
+
             $this->replace->into('test_table');
             $this->replace->setReturning(['id', 'name', 'email']);
 
@@ -331,6 +385,7 @@ describe('ExtendedReplace', function () {
                 ['id' => 1, 'name' => 'John Doe', 'email' => 'john@example.com'],
                 ['id' => 2, 'name' => 'Jane Doe', 'email' => 'jane@example.com'],
             ];
+
             $this->replace->into('test_table');
             $this->replace->setReturning(['id', 'name', 'email']);
 
@@ -361,7 +416,7 @@ describe('ExtendedReplace', function () {
 
             expect($result)->toBe($this->replace);
 
-            $reflection = new ReflectionAccessor($this->replace);
+            $reflection    = new ReflectionAccessor($this->replace);
             $tableProperty = $reflection->getProperty('table');
 
             expect($tableProperty)->toBe('test_table');
@@ -369,7 +424,7 @@ describe('ExtendedReplace', function () {
 
         it('uses columns() method correctly', function () {
             $columns = ['id', 'name', 'email'];
-            $result = $this->replace->columns($columns);
+            $result  = $this->replace->columns($columns);
 
             expect($result)->toBe($this->replace);
 
@@ -379,9 +434,8 @@ describe('ExtendedReplace', function () {
 
         it('uses values() method correctly', function () {
             $columns = ['id', 'name', 'email'];
-            $values = [1, 'John Doe', 'john@example.com'];
-
-            $result = $this->replace->columns($columns)->values($values);
+            $values  = [1, 'John Doe', 'john@example.com'];
+            $result  = $this->replace->columns($columns)->values($values);
 
             expect($result)->toBe($this->replace);
 
@@ -400,7 +454,7 @@ describe('ExtendedReplace', function () {
 
             expect($result)->toBe($this->replace);
 
-            $reflection = new ReflectionAccessor($this->replace);
+            $reflection          = new ReflectionAccessor($this->replace);
             $batchValuesProperty = $reflection->getProperty('batchValues');
 
             expect($batchValuesProperty)->toBe($batchData)
@@ -433,8 +487,9 @@ describe('ExtendedReplace', function () {
         });
 
         it('applies prefix to table name in executeBatchReplace', function () {
-            $replace = new ExtendedReplace('users', 'prefix_');
+            $replace   = new ExtendedReplace('users', 'prefix_');
             $batchData = [['id' => 1, 'name' => 'John']];
+
             $replace->batch($batchData);
 
             $this->platform->shouldReceive('getName')->andReturn('MySQL');
@@ -470,6 +525,7 @@ describe('ExtendedReplace', function () {
 
         it('handles batch with single row', function () {
             $batchData = [['id' => 1, 'name' => 'John']];
+
             $this->replace->into('test_table')->batch($batchData);
 
             $this->platform->shouldReceive('getName')->andReturn('MySQL');
@@ -495,6 +551,7 @@ describe('ExtendedReplace', function () {
 
         it('throws exception when no values specified', function () {
             $this->replace->into('test_table')->columns(['id']);
+
             $this->platform->shouldReceive('getName')->andReturn('MySQL');
             $this->platform->shouldReceive('quoteIdentifier')->with('test_table')->andReturn('`test_table`');
             $this->platform->shouldReceive('quoteIdentifier')->with('id')->andReturn('`id`');

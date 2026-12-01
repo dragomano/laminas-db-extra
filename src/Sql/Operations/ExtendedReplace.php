@@ -33,7 +33,7 @@ class ExtendedReplace extends ExtendedInsert
     public function executeBatchReplace(AdapterInterface $adapter): ResultInterface
     {
         if (empty($this->batchValues)) {
-            return $adapter->query('SELECT 1 WHERE 0 = 1', []);
+            return $this->executeEmptyBatch($adapter);
         }
 
         $platform = $adapter->getPlatform()->getName();
@@ -52,32 +52,6 @@ class ExtendedReplace extends ExtendedInsert
         $placeholders = $this->buildPlaceholders(count($columns));
 
         return [$columns, $values, $placeholders];
-    }
-
-    protected function getBatchQueryData(): array
-    {
-        $columns      = array_keys($this->batchValues[0]);
-        $placeholders = [];
-        $allValues    = [];
-
-        foreach ($this->batchValues as $row) {
-            $placeholders[] = $this->buildPlaceholders(count($columns));
-            $allValues      = array_merge($allValues, array_values($row));
-        }
-
-        return [$columns, $placeholders, $allValues];
-    }
-
-    protected function buildPlaceholders(int $count): string
-    {
-        return '(' . implode(',', array_fill(0, $count, '?')) . ')';
-    }
-
-    protected function buildColumnList(AdapterInterface $adapter, array $columns): string
-    {
-        $quotedColumns = array_map([$adapter->getPlatform(), 'quoteIdentifier'], $columns);
-
-        return implode(',', $quotedColumns);
     }
 
     protected function buildUpdateClause(AdapterInterface $adapter, array $columns): string
@@ -105,13 +79,16 @@ class ExtendedReplace extends ExtendedInsert
 
         $sql = sprintf(
             /** @lang text */
-            'REPLACE INTO %s (%s) VALUES %s',
+            'REPLACE INTO %s (%s) VALUES %s%s',
             $table,
             $columnList,
-            $placeholders
+            $placeholders,
+            $this->getReturning($adapter)
         );
 
-        return $adapter->query($sql, array_values($values));
+        $result = $adapter->query($sql, array_values($values));
+
+        return $this->wrapResultIfNeeded($result);
     }
 
     private function executeUpsert(AdapterInterface $adapter): ResultInterface
@@ -159,6 +136,8 @@ class ExtendedReplace extends ExtendedInsert
         );
 
         $queryResult = $adapter->query($sql, $allValues);
+
+        $this->resetBatch();
 
         return $this->wrapResultIfNeeded($queryResult);
     }
