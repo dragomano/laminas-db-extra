@@ -42,7 +42,14 @@ abstract class AbstractTableCreator implements TableCreatorInterface
             $this->defineColumns($this->table);
         }
 
-        return $this->sql->buildSqlString($this->table);
+        $sql             = $this->sql->buildSqlString($this->table);
+        $indexStatements = $this->table->getIndexSqlStatements($this->sql->getAdapter()->getPlatform());
+
+        if ($indexStatements === []) {
+            return $sql;
+        }
+
+        return rtrim($sql, ";\r\n ") . ";\n" . implode(";\n", $indexStatements) . ';';
     }
 
     public function insertDefaultData(): void

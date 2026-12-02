@@ -323,4 +323,38 @@ describe('AbstractTableCreator', function () {
 
         expect(true)->toBeTrue();
     });
+
+    it('includes index statements in getSql for SQLite and PostgreSQL', function () {
+        $platform = new Sqlite();
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldReceive('getPlatform')->andReturn($platform);
+
+        $sql = mock(ExtendedSqlInterface::class);
+        $sql->shouldReceive('getPrefix')->andReturn('smf_');
+        $sql->shouldReceive('getAdapter')->andReturn($adapter);
+        $sql->shouldReceive('buildSqlString')
+            ->andReturnUsing(fn($table) => $table->getSqlString($platform));
+
+        $testClass = new class ($sql) extends AbstractTableCreator {
+            protected string $tableName = 'test_table';
+
+            protected function defineColumns(ExtendedTable $table): void
+            {
+                $table->addColumn(new Varchar('name', 100));
+                $table->addIndex('idx_name', ['name']);
+            }
+
+            protected function getDefaultData(): array
+            {
+                return [];
+            }
+        };
+
+        $creator = new (get_class($testClass))($sql);
+        $fullSql = $creator->getSql();
+
+        expect($fullSql)->toContain('CREATE TABLE "smf_test_table"')
+            ->and($fullSql)->toContain('CREATE INDEX "idx_name" ON "smf_test_table" ("name");');
+    });
 });

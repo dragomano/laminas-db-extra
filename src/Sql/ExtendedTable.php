@@ -14,8 +14,6 @@ use Laminas\Db\Sql\Ddl\Index\Index;
 
 class ExtendedTable extends CreateTable
 {
-    private array $separateIndexes = [];
-
     public function addAutoIncrementColumn(ColumnInterface $column): static
     {
         $this->addColumn($column);
@@ -24,7 +22,7 @@ class ExtendedTable extends CreateTable
         return $this;
     }
 
-    public function addPrimaryKey(string $column): static
+    public function addPrimaryKey(string|array $column): static
     {
         $pk = new PrimaryKey($column);
 
@@ -41,7 +39,7 @@ class ExtendedTable extends CreateTable
         return $this;
     }
 
-    public function addUniqueKey(string $column, ?string $name = null): static
+    public function addUniqueKey(string|array $column, ?string $name = null): static
     {
         $uk = new UniqueKey($column);
 
@@ -69,19 +67,12 @@ class ExtendedTable extends CreateTable
         $platformName = strtolower($platform->getName());
 
         if (in_array($platformName, ['sqlite', 'postgresql'], true)) {
-            $originalConstraints   = $this->constraints;
-            $filteredConstraints   = [];
-            $this->separateIndexes = [];
+            $originalConstraints = $this->constraints;
 
-            foreach ($this->constraints as $constraint) {
-                if ($constraint instanceof Index) {
-                    $this->separateIndexes[] = $constraint;
-                } else {
-                    $filteredConstraints[] = $constraint;
-                }
-            }
-
-            $this->constraints = $filteredConstraints;
+            $this->constraints = array_values(array_filter(
+                $this->constraints,
+                static fn($constraint): bool => ! $constraint instanceof Index
+            ));
 
             try {
                 return parent::getSqlString($adapterPlatform);
@@ -102,20 +93,16 @@ class ExtendedTable extends CreateTable
             return [];
         }
 
-        if (empty($this->separateIndexes)) {
-            foreach ($this->constraints as $constraint) {
-                if ($constraint instanceof Index) {
-                    $this->separateIndexes[] = $constraint;
-                }
-            }
-        }
-
         $indexStatements = [];
-        foreach ($this->separateIndexes as $index) {
-            $indexName = $platform->quoteIdentifier($index->getName());
-            $tableName = $platform->quoteIdentifier($this->table);
+        $tableName       = $this->resolveTable($this->table, $platform);
 
-            $quotedColumns = array_map($platform->quoteIdentifier(...), $index->getColumns());
+        foreach ($this->constraints as $constraint) {
+            if (! $constraint instanceof Index) {
+                continue;
+            }
+
+            $indexName     = $platform->quoteIdentifier($constraint->getName());
+            $quotedColumns = array_map($platform->quoteIdentifier(...), $constraint->getColumns());
             $columnList    = implode(', ', $quotedColumns);
 
             $indexStatements[] = /** @lang text */ "CREATE INDEX $indexName ON $tableName ($columnList)";
