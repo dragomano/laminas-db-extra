@@ -75,7 +75,7 @@ class ExtendedReplace extends ExtendedInsert
 
         $columnList = $this->buildColumnList($adapter, $columns);
 
-        $table = $adapter->getPlatform()->quoteIdentifier($this->table);
+        $table = $this->resolveTable($this->table, $adapter->getPlatform());
 
         $sql = sprintf(
             /** @lang text */
@@ -100,7 +100,7 @@ class ExtendedReplace extends ExtendedInsert
         $updateClause = $this->buildUpdateClause($adapter, $columns);
         $conflictList = $this->buildConflictClause($adapter, [$columns[0]]);
 
-        $table = $adapter->getPlatform()->quoteIdentifier($this->table);
+        $table = $this->resolveTable($this->table, $adapter->getPlatform());
 
         $sql = sprintf(
             /** @lang text */
@@ -124,7 +124,7 @@ class ExtendedReplace extends ExtendedInsert
 
         $columnList = $this->buildColumnList($adapter, $columns);
 
-        $table = $adapter->getPlatform()->quoteIdentifier($this->table);
+        $table = $this->resolveTable($this->table, $adapter->getPlatform());
 
         $sql = sprintf(
             /** @lang text */
@@ -151,7 +151,7 @@ class ExtendedReplace extends ExtendedInsert
         $updateClause = $this->buildUpdateClause($adapter, $columns);
         $conflictList = $this->buildConflictClause($adapter, [$columns[0]]);
 
-        $table = $adapter->getPlatform()->quoteIdentifier($this->table);
+        $table = $this->resolveTable($this->table, $adapter->getPlatform());
 
         $sql = sprintf(
             /** @lang text */

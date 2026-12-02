@@ -8,6 +8,8 @@ use Laminas\Db\Sql\Update;
 
 class ExtendedUpdate extends Update
 {
+    use TablePrefixTrait;
+
     public function __construct($table = null, private readonly string $prefix = '')
     {
         parent::__construct($table);
@@ -15,8 +17,6 @@ class ExtendedUpdate extends Update
 
     public function table($table): static
     {
-        $table = $this->prefix . $table;
-
-        return parent::table($table);
+        return parent::table($this->applyTablePrefix($table));
     }
 }

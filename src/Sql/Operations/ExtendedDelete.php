@@ -8,6 +8,8 @@ use Laminas\Db\Sql\Delete;
 
 class ExtendedDelete extends Delete
 {
+    use TablePrefixTrait;
+
     public function __construct($table = null, private readonly string $prefix = '')
     {
         parent::__construct($table);
@@ -15,8 +17,6 @@ class ExtendedDelete extends Delete
 
     public function from($table): static
     {
-        $table = $this->prefix . $table;
-
-        return parent::from($table);
+        return parent::from($this->applyTablePrefix($table));
     }
 }

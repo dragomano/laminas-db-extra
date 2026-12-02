@@ -16,6 +16,8 @@ use Laminas\Db\Sql\SqlInterface;
 
 class ExtendedInsert extends Insert
 {
+    use TablePrefixTrait;
+
     protected array $batchValues = [];
 
     protected ?array $returning = null;
@@ -36,9 +38,7 @@ class ExtendedInsert extends Insert
 
     public function into($table): static
     {
-        $table = $this->prefix . $table;
-
-        return parent::into($table);
+        return parent::into($this->applyTablePrefix($table));
     }
 
     public function setReturning(array|string $columns): static
@@ -88,7 +88,7 @@ class ExtendedInsert extends Insert
         }
 
         $platform     = $adapter->getPlatform();
-        $quotedTable  = $platform->quoteIdentifier($this->table);
+        $quotedTable  = $this->resolveTable($this->table, $platform);
         $columnList   = $this->buildColumnList($adapter, $columns);
         $placeholders = $this->buildPlaceholders(count($values));
 
@@ -115,7 +115,7 @@ class ExtendedInsert extends Insert
         [$columns, $placeholders, $allValues] = $this->getBatchQueryData();
 
         $platform    = $adapter->getPlatform();
-        $quotedTable = $platform->quoteIdentifier($this->table);
+        $quotedTable = $this->resolveTable($this->table, $platform);
         $columnList  = $this->buildColumnList($adapter, $columns);
 
         $sql = sprintf(

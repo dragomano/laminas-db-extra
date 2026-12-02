@@ -14,6 +14,7 @@ use Laminas\Db\ResultSet\ResultSet;
 use Laminas\Db\Sql\Exception\InvalidArgumentException;
 use Laminas\Db\Sql\Expression;
 use Laminas\Db\Sql\Select;
+use Laminas\Db\Sql\TableIdentifier;
 use Tests\ReflectionAccessor;
 
 describe('ExtendedInsert', function () {
@@ -57,6 +58,25 @@ describe('ExtendedInsert', function () {
             $tableProperty = $reflection->getProperty('table');
 
             expect($tableProperty)->toBe('users');
+        });
+
+        it('supports TableIdentifier with prefix in into and executeInsert', function () {
+            $insert = new ExtendedInsert(new TableIdentifier('users', 'app'), 'prefix_');
+            $insert->values(['name' => 'Alice']);
+
+            $this->platform->shouldReceive('getName')->andReturn('MySQL');
+            $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "`$id`");
+            $this->platform->shouldReceive('getIdentifierSeparator')->andReturn('.');
+
+            $statement = mock(Laminas\Db\Adapter\Driver\StatementInterface::class);
+            $statement->shouldReceive('execute')->once()->andReturn($this->result);
+
+            $this->adapter->shouldReceive('createStatement')
+                ->once()
+                ->with('INSERT INTO `app`.`prefix_users` (`name`) VALUES (?)', ['Alice'])
+                ->andReturn($statement);
+
+            expect($insert->executeInsert($this->adapter))->toBe($this->result);
         });
     });
 
