@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Result;
 
+use Exception;
 use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
 use PDOStatement;
-use Throwable;
 
 readonly class ExtendedResult implements ExtendedResultInterface
 {
@@ -46,34 +46,63 @@ readonly class ExtendedResult implements ExtendedResultInterface
 
                 $this->result->next();
             }
-        } else {
-            $singleValue = $this->result->getGeneratedValue($name);
-            if ($singleValue !== null) {
-                $values[] = $singleValue;
-            }
 
-            $tableName = $this->extractTableNameFromQuery();
-            $count     = $this->result->count();
-
-            if ($tableName && $count > 1 && $singleValue !== null) {
-                try {
-                    $platform    = $this->adapter->getPlatform();
-                    $quotedName  = $platform->quoteIdentifier($name);
-                    $quotedTable = $platform->quoteIdentifier($tableName);
-
-                    $result = $this->adapter->query(
-                        /** @lang text */
-                        "SELECT $quotedName FROM $quotedTable WHERE $quotedName BETWEEN ? AND ?",
-                        [$singleValue, $singleValue + $count - 1]
-                    );
-
-                    $values = array_column($result->toArray(), $name);
-                } catch (Throwable) {
-                }
-            }
+            return $values;
         }
 
-        return $values;
+        $singleValue = $this->result->getGeneratedValue($name);
+        if ($singleValue === null || $singleValue === '' || $singleValue === 0 || $singleValue === '0') {
+            return [];
+        }
+
+        if (! is_numeric($singleValue)) {
+            return [$singleValue];
+        }
+
+        $queryInfo = $this->extractQueryInfo();
+        $count     = $this->result->count();
+
+        if ($queryInfo === null) {
+            return [$singleValue];
+        }
+
+        $tupleCount    = $queryInfo['tupleCount'];
+        $expectedCount = $tupleCount > 0 ? min($count, $tupleCount) : $count;
+
+        if ($expectedCount <= 1) {
+            return [$singleValue];
+        }
+
+        try {
+            $platform    = $this->adapter->getPlatform();
+            $quotedName  = $platform->quoteIdentifier($name);
+            $quotedTable = $queryInfo['schema'] !== null
+                ? $platform->quoteIdentifierChain([$queryInfo['schema'], $queryInfo['table']])
+                : $platform->quoteIdentifier($queryInfo['table']);
+
+            $isSqlite = strtolower($this->adapter->getDriver()->getDatabasePlatformName()) === 'sqlite';
+            $limit    = $expectedCount;
+
+            if ($isSqlite) {
+                $result = $this->adapter->query(
+                    /** @lang text */
+                    "SELECT $quotedName FROM $quotedTable WHERE $quotedName <= ? ORDER BY $quotedName DESC LIMIT $limit",
+                    [$singleValue]
+                );
+
+                return array_reverse(array_column($result->toArray(), $name));
+            }
+
+            $result = $this->adapter->query(
+                /** @lang text */
+                "SELECT $quotedName FROM $quotedTable WHERE $quotedName >= ? ORDER BY $quotedName ASC LIMIT $limit",
+                [$singleValue]
+            );
+
+            return array_column($result->toArray(), $name);
+        } catch (Exception) {
+            return [$singleValue];
+        }
     }
 
     public function count(): int
@@ -136,18 +165,166 @@ readonly class ExtendedResult implements ExtendedResultInterface
         return $this->result->getFieldCount();
     }
 
-    private function extractTableNameFromQuery(): ?string
+    /**
+     * @return array{schema: ?string, table: string, tupleCount: int}|null
+     */
+    private function extractQueryInfo(): ?array
     {
         $resource = $this->result->getResource();
 
-        if ($resource instanceof PDOStatement) {
-            $queryString = $resource->queryString ?? '';
+        if (! $resource instanceof PDOStatement) {
+            return null;
+        }
 
-            if (preg_match('/(?:INSERT|REPLACE)\s+INTO\s+`?(\w+)`?/i', $queryString, $matches)) {
-                return $matches[1];
+        $queryString = $resource->queryString ?? '';
+        $ident       = '(`(?:[^`]|``)+`|"(?:[^"]|"")+"|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_$-]*)';
+        $pattern     = '/^\s*(?:INSERT(?:\s+(?:IGNORE|LOW_PRIORITY|DELAYED|HIGH_PRIORITY|OR\s+\w+))*|REPLACE(?:\s+(?:LOW_PRIORITY|DELAYED))*)\s+(?:INTO\s+)?(?:(?P<schema>' . $ident . ')\s*\.\s*)?(?P<table>' . $ident . ')(?=\s|\(|$)/i';
+
+        if (preg_match($pattern, $queryString, $matches) !== 1) {
+            return null;
+        }
+
+        return [
+            'schema'     => $matches['schema'] !== '' ? $this->unquoteIdentifier($matches['schema']) : null,
+            'table'      => $this->unquoteIdentifier($matches['table']),
+            'tupleCount' => $this->countValueTuples($queryString),
+        ];
+    }
+
+    private function unquoteIdentifier(string $identifier): string
+    {
+        if (str_starts_with($identifier, '`') && str_ends_with($identifier, '`')) {
+            return str_replace('``', '`', substr($identifier, 1, -1));
+        }
+
+        if (str_starts_with($identifier, '"') && str_ends_with($identifier, '"')) {
+            return str_replace('""', '"', substr($identifier, 1, -1));
+        }
+
+        if (str_starts_with($identifier, '[') && str_ends_with($identifier, ']')) {
+            return substr($identifier, 1, -1);
+        }
+
+        return $identifier;
+    }
+
+    private function countValueTuples(string $queryString): int
+    {
+        $length     = strlen($queryString);
+        $parenDepth = 0;
+        $valuesPos  = null;
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $queryString[$i];
+
+            if ($char === "'" || $char === '"' || $char === '`') {
+                $i = $this->skipQuotedSegment($queryString, $i, $length);
+
+                continue;
+            }
+
+            if ($char === '(') {
+                $parenDepth++;
+
+                continue;
+            }
+
+            if ($char === ')' && $parenDepth > 0) {
+                $parenDepth--;
+
+                continue;
+            }
+
+            if ($parenDepth === 0 && preg_match('/\GVALUES\b/i', $queryString, $match, 0, $i) === 1) {
+                $prevIsWord = $i > 0 && preg_match('/[A-Za-z0-9_]/', $queryString[$i - 1]) === 1;
+                if (! $prevIsWord) {
+                    $valuesPos = $i + strlen($match[0]);
+
+                    break;
+                }
             }
         }
 
-        return null;
+        if ($valuesPos === null) {
+            return 0;
+        }
+
+        $tupleCount = 0;
+        $pos        = $valuesPos;
+
+        while ($pos < $length) {
+            while ($pos < $length && ctype_space($queryString[$pos])) {
+                $pos++;
+            }
+
+            if ($pos >= $length || $queryString[$pos] !== '(') {
+                break;
+            }
+
+            $tupleCount++;
+
+            $depth = 1;
+
+            $pos++;
+
+            while ($pos < $length && $depth > 0) {
+                $char = $queryString[$pos];
+
+                if ($char === "'" || $char === '"' || $char === '`') {
+                    $pos = $this->skipQuotedSegment($queryString, $pos, $length);
+                } elseif ($char === '(') {
+                    $depth++;
+                } elseif ($char === ')') {
+                    $depth--;
+                }
+
+                $pos++;
+            }
+
+            while ($pos < $length && ctype_space($queryString[$pos])) {
+                $pos++;
+            }
+
+            if ($pos < $length && $queryString[$pos] === ',') {
+                $pos++;
+
+                continue;
+            }
+
+            break;
+        }
+
+        return $tupleCount;
+    }
+
+    private function skipQuotedSegment(string $sql, int $pos, int $length): int
+    {
+        $quote = $sql[$pos];
+
+        $pos++;
+
+        while ($pos < $length) {
+            $char = $sql[$pos];
+
+            if ($char === '\\' && $quote !== '`') {
+                $pos += 2;
+
+                continue;
+            }
+
+            if ($char === $quote) {
+                if ($pos + 1 < $length && $sql[$pos + 1] === $quote) {
+                    $pos += 2;
+
+                    continue;
+                }
+
+                return $pos;
+            }
+
+            $pos++;
+        }
+
+        return $length - 1;
     }
 }

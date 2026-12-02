@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use Laminas\Db\Adapter\Adapter;
+use Laminas\Db\Adapter\Driver\DriverInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
+use Laminas\Db\Adapter\Platform\PlatformInterface;
+use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
 use Laminas\Db\Extra\Result\ExtendedResult;
 use Laminas\Db\Extra\Result\ResultSetWrapper;
@@ -348,10 +352,36 @@ describe('ExtendedResult', function () {
         expect($extendedResult->getGeneratedValues())->toBe([1]);
     });
 
-    it('queries for range when count > 1', function () {
+    it('returns empty array when generated value is zero or empty', function (mixed $generatedValue) {
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn($generatedValue);
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldNotReceive('query');
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([]);
+    })->with([null, '', 0, '0']);
+
+    it('returns non-numeric generated value as single element without querying', function () {
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn('uuid-123');
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldNotReceive('query');
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe(['uuid-123']);
+    });
+
+    it('queries generated values with LIMIT when count > 1 for MySQL', function () {
         $pdoStatement = mock(PDOStatement::class);
         $pdoStatement->queryString /** @lang text */
-            = "INSERT INTO `items` (id, name) VALUES (1, 'test')";
+            = "INSERT INTO `items` (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')";
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
@@ -362,28 +392,196 @@ describe('ExtendedResult', function () {
         $queryResult = mock(ResultInterface::class);
         $queryResult->shouldReceive('toArray')->andReturn([
             ['id' => 10],
-            ['id' => 11],
             ['id' => 12],
+            ['id' => 14],
         ]);
 
         $platform = mock(PlatformInterface::class);
-        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "`$id`");
+
+        $driver = mock(DriverInterface::class);
+        $driver->shouldReceive('getDatabasePlatformName')->andReturn('Mysql');
 
         $adapter = mock(ExtendedAdapterInterface::class);
         $adapter->shouldReceive('getPlatform')->andReturn($platform);
+        $adapter->shouldReceive('getDriver')->andReturn($driver);
         $adapter->shouldReceive('query')
-            ->with(/** @lang text */ 'SELECT "id" FROM "items" WHERE "id" BETWEEN ? AND ?', [10, 12])
+            ->with(/** @lang text */ 'SELECT `id` FROM `items` WHERE `id` >= ? ORDER BY `id` ASC LIMIT 3', [10])
             ->andReturn($queryResult);
 
         $extendedResult = new ExtendedResult($result, $adapter);
 
-        expect($extendedResult->getGeneratedValues())->toBe([10, 11, 12]);
+        expect($extendedResult->getGeneratedValues())->toBe([10, 12, 14]);
+    });
+
+    it('returns single value for single-row REPLACE INTO even when affected rows is 2', function () {
+        $pdoStatement = mock(PDOStatement::class);
+        $pdoStatement->queryString /** @lang text */
+            = 'REPLACE INTO `items` (`slug`, `name`) VALUES (?, ?)';
+
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(15);
+        $result->shouldReceive('getResource')->andReturn($pdoStatement);
+        $result->shouldReceive('count')->andReturn(2);
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldNotReceive('query');
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([15]);
+    });
+
+    it('caps REPLACE INTO batch query limit by tuple count when affected rows exceeds tuples', function () {
+        $pdoStatement = mock(PDOStatement::class);
+        $pdoStatement->queryString /** @lang text */
+            = "REPLACE INTO \"my-schema\".\"my\"\"table\" (\"name\") VALUES ('a, (b)'), ('c\\'d''e')";
+
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(15);
+        $result->shouldReceive('getResource')->andReturn($pdoStatement);
+        $result->shouldReceive('count')->andReturn(3);
+
+        $queryResult = mock(ResultInterface::class);
+        $queryResult->shouldReceive('toArray')->andReturn([
+            ['id' => 15],
+            ['id' => 16],
+        ]);
+
+        $platform = mock(PlatformInterface::class);
+        $platform->shouldReceive('quoteIdentifier')->with('id')->andReturn('"id"');
+        $platform->shouldReceive('quoteIdentifierChain')->with(['my-schema', 'my"table'])->andReturn('"my-schema"."my""table"');
+
+        $driver = mock(DriverInterface::class);
+        $driver->shouldReceive('getDatabasePlatformName')->andReturn('Mysql');
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldReceive('getPlatform')->andReturn($platform);
+        $adapter->shouldReceive('getDriver')->andReturn($driver);
+        $adapter->shouldReceive('query')
+            ->with(/** @lang text */ 'SELECT "id" FROM "my-schema"."my""table" WHERE "id" >= ? ORDER BY "id" ASC LIMIT 2', [15])
+            ->andReturn($queryResult);
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([15, 16]);
+    });
+
+    it('handles INSERT SELECT, ON DUPLICATE KEY UPDATE, and bracketed table names', function () {
+        $pdoStatement = mock(PDOStatement::class);
+        $pdoStatement->queryString /** @lang text */
+            = 'INSERT INTO [dbo].[items] ([name]) SELECT [name] FROM [dbo].[src]';
+
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(5);
+        $result->shouldReceive('getResource')->andReturn($pdoStatement);
+        $result->shouldReceive('count')->andReturn(2);
+
+        $queryResult = mock(ResultInterface::class);
+        $queryResult->shouldReceive('toArray')->andReturn([
+            ['id' => 5],
+            ['id' => 6],
+        ]);
+
+        $platform = mock(PlatformInterface::class);
+        $platform->shouldReceive('quoteIdentifier')->with('id')->andReturn('"id"');
+        $platform->shouldReceive('quoteIdentifierChain')->with(['dbo', 'items'])->andReturn('"dbo"."items"');
+
+        $driver = mock(DriverInterface::class);
+        $driver->shouldReceive('getDatabasePlatformName')->andReturn('Mysql');
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldReceive('getPlatform')->andReturn($platform);
+        $adapter->shouldReceive('getDriver')->andReturn($driver);
+        $adapter->shouldReceive('query')
+            ->with(/** @lang text */ 'SELECT "id" FROM "dbo"."items" WHERE "id" >= ? ORDER BY "id" ASC LIMIT 2', [5])
+            ->andReturn($queryResult);
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([5, 6]);
+    });
+
+    it('ignores VALUES() inside ON DUPLICATE KEY UPDATE and handles escaped backticks', function () {
+        $pdoStatement = mock(PDOStatement::class);
+        $pdoStatement->queryString /** @lang text */
+            = 'INSERT IGNORE INTO `my``table` (`values`) VALUES ((1 + 2)) ON DUPLICATE KEY UPDATE `values` = VALUES(`values`)';
+
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(8);
+        $result->shouldReceive('getResource')->andReturn($pdoStatement);
+        $result->shouldReceive('count')->andReturn(2);
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldNotReceive('query');
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([8]);
+    });
+
+    it('handles unclosed quote inside queryString safely', function () {
+        $pdoStatement = mock(PDOStatement::class);
+        $pdoStatement->queryString /** @lang text */
+            = "INSERT INTO `items` (`name`) VALUES ('unclosed";
+
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(8);
+        $result->shouldReceive('getResource')->andReturn($pdoStatement);
+        $result->shouldReceive('count')->andReturn(2);
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldNotReceive('query');
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([8]);
+    });
+
+    it('handles trailing comma after VALUES tuple safely', function () {
+        $pdoStatement = mock(PDOStatement::class);
+        $pdoStatement->queryString /** @lang text */
+            = 'INSERT INTO `items` (`name`) VALUES (1), ';
+
+        $result = mock(ResultInterface::class);
+        $result->shouldReceive('isQueryResult')->andReturn(false);
+        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(8);
+        $result->shouldReceive('getResource')->andReturn($pdoStatement);
+        $result->shouldReceive('count')->andReturn(2);
+
+        $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldNotReceive('query');
+
+        $extendedResult = new ExtendedResult($result, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([8]);
+    });
+
+    it('queries descending and reverses IDs for SQLite non-query multi-row inserts', function () {
+        $adapter = new ExtendedAdapter([
+            'driver'   => 'Pdo_Sqlite',
+            'database' => ':memory:',
+        ]);
+
+        $adapter->query(/** @lang text */ 'CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)', Adapter::QUERY_MODE_EXECUTE);
+
+        $stmt = $adapter->createStatement(/** @lang text */ 'INSERT INTO items (name) VALUES (?), (?), (?)', ['a', 'b', 'c']);
+        $res  = $stmt->execute();
+
+        $extendedResult = new ExtendedResult($res, $adapter);
+
+        expect($extendedResult->getGeneratedValues())->toBe([1, 2, 3]);
     });
 
     it('handles exception during range query', function () {
         $pdoStatement = mock(PDOStatement::class);
         $pdoStatement->queryString /** @lang text */
-            = "INSERT INTO `items` (id, name) VALUES (1, 'test')";
+            = "INSERT INTO `items` (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')";
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
@@ -391,7 +589,15 @@ describe('ExtendedResult', function () {
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(3);
 
+        $platform = mock(PlatformInterface::class);
+        $platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "`$id`");
+
+        $driver = mock(DriverInterface::class);
+        $driver->shouldReceive('getDatabasePlatformName')->andReturn('Mysql');
+
         $adapter = mock(ExtendedAdapterInterface::class);
+        $adapter->shouldReceive('getPlatform')->andReturn($platform);
+        $adapter->shouldReceive('getDriver')->andReturn($driver);
         $adapter->shouldReceive('query')
             ->andThrow(new Exception('Query failed'));
 

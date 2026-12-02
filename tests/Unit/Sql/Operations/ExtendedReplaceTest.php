@@ -278,7 +278,8 @@ describe('ExtendedReplace', function () {
             ]);
 
             $adapter->query(
-                /** @lang text */ 'CREATE TABLE smf_tags (tag_id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT UNIQUE, name TEXT)',
+                /** @lang text */
+                'CREATE TABLE smf_tags (tag_id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT UNIQUE, name TEXT)',
                 Adapter::QUERY_MODE_EXECUTE,
             );
 
