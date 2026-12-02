@@ -111,10 +111,12 @@ describe('AbstractInstaller', function () {
         expect($sqlProperty)->toBe($this->sql);
     });
 
-    it('sets db platform on construction', function () {
+    it('does not mutate global db platform on construction', function () {
+        DbPlatform::set(null);
+
         ($this->createTestInstaller)();
 
-        expect(DbPlatform::get())->toBe($this->platform);
+        expect(DbPlatform::get())->toBeNull();
     });
 
     it('install returns true', function () {

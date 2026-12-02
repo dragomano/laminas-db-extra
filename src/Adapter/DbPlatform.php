@@ -6,6 +6,9 @@ namespace Laminas\Db\Extra\Adapter;
 
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 
+/**
+ * @deprecated Pass PlatformInterface explicitly or resolve columns via ExtendedTable::getSqlString().
+ */
 class DbPlatform
 {
     private static ?PlatformInterface $platform = null;

@@ -4,39 +4,43 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Sql\Columns;
 
+use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Adapter\Platform\Postgresql;
-use Laminas\Db\Extra\Adapter\DbPlatform;
-use ReflectionClass;
-use ReflectionException;
 
-class AutoIncrementInteger extends UnsignedInteger
+class AutoIncrementInteger extends UnsignedInteger implements PlatformAwareColumnInterface
 {
-    /**
-     * @throws ReflectionException
-     */
-    public function __construct($name = 'id', $nullable = false, $default = null, array $options = [])
-    {
-        $platform = DbPlatform::get();
+    use PlatformAwareColumnTrait;
 
-        if ($platform instanceof Postgresql) {
-            parent::__construct($name, $nullable, $default, $options);
-
-            $this->setTypeToSerial();
-        } else {
+    public function __construct(
+        $name = 'id',
+        $nullable = false,
+        $default = null,
+        array $options = [],
+        ?PlatformInterface $platform = null
+    ) {
+        if (! $platform instanceof Postgresql) {
             $options = array_merge(['autoincrement' => true], $options);
+        }
 
-            parent::__construct($name, $nullable, $default, $options);
+        parent::__construct($name, $nullable, $default, $options);
+
+        if ($platform !== null) {
+            $this->applyPlatform($platform);
         }
     }
 
-    /**
-     * @throws ReflectionException
-     */
-    protected function setTypeToSerial(): void
+    protected function applyPlatform(PlatformInterface $platform): void
     {
-        $reflection = new ReflectionClass($this);
+        if ($platform instanceof Postgresql) {
+            $this->type = 'SERIAL';
 
-        $typeProp = $reflection->getParentClass()->getProperty('type');
-        $typeProp->setValue($this, 'SERIAL');
+            unset($this->options['autoincrement']);
+
+            return;
+        }
+
+        $this->type = 'INTEGER';
+
+        $this->options['autoincrement'] ??= true;
     }
 }

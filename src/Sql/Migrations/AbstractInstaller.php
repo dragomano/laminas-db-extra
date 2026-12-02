@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Laminas\Db\Extra\Sql\Migrations;
 
 use Laminas\Db\Extra\Adapter\AdapterFactory;
-use Laminas\Db\Extra\Adapter\DbPlatform;
 use Laminas\Db\Extra\Sql\ExtendedSql;
 use Laminas\Db\Extra\Sql\ExtendedSqlInterface;
 
@@ -14,8 +13,6 @@ abstract class AbstractInstaller implements InstallerInterface
     public function __construct(protected ?ExtendedSqlInterface $sql = null)
     {
         $this->sql ??= new ExtendedSql(AdapterFactory::create());
-
-        DbPlatform::set($this->sql->getAdapter()->getPlatform());
     }
 
     public function install(): bool

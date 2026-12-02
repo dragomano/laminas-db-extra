@@ -40,7 +40,12 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $default  = $params['default'] ?? null;
 
         $column = match ($type) {
-            'mediumtext' => new MediumText($columnName, nullable: $nullable, default: $default),
+            'mediumtext' => new MediumText(
+                $columnName,
+                nullable: $nullable,
+                default: $default,
+                platform: $this->sql->getAdapter()->getPlatform()
+            ),
             'varchar'    => new Varchar($columnName, $size, $nullable, $default),
             'int'        => new Integer($columnName, $nullable, $default),
             default      => new Column($columnName, $nullable, $default, options: ['type' => $type]),

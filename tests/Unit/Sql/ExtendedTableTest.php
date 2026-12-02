@@ -5,6 +5,10 @@ declare(strict_types=1);
 use Laminas\Db\Adapter\Platform\Mysql;
 use Laminas\Db\Adapter\Platform\Postgresql;
 use Laminas\Db\Adapter\Platform\Sqlite;
+use Laminas\Db\Extra\Sql\Columns\AutoIncrementInteger;
+use Laminas\Db\Extra\Sql\Columns\MediumInteger;
+use Laminas\Db\Extra\Sql\Columns\MediumText;
+use Laminas\Db\Extra\Sql\Columns\TinyInteger;
 use Laminas\Db\Extra\Sql\ExtendedTable;
 use Laminas\Db\Sql\Ddl\Column\Integer;
 use Laminas\Db\Sql\Ddl\Column\Varchar;
@@ -165,5 +169,25 @@ describe('ExtendedTable', function () {
 
         expect($statements)->toHaveCount(1)
             ->and($statements[0])->toBe('CREATE INDEX "idx_email" ON "app"."users" ("email")');
+    });
+
+    it('renders platform-specific column types on the same ExtendedTable without global DbPlatform', function () {
+        $table = new ExtendedTable('items');
+        $table->addAutoIncrementColumn(new AutoIncrementInteger());
+        $table->addColumn(new MediumInteger('author_id', default: null));
+        $table->addColumn(new TinyInteger('status', default: null));
+        $table->addColumn(new MediumText('body'));
+        $table->addColumn(new Varchar('slug', 100));
+
+        $pgSql    = $table->getSqlString(new Postgresql());
+        $mysqlSql = $table->getSqlString(new Mysql());
+
+        expect($pgSql)->toContain('"id" SERIAL NOT NULL')
+            ->and($pgSql)->toContain('"author_id" INTEGER NOT NULL')
+            ->and($pgSql)->toContain('"status" SMALLINT NOT NULL')
+            ->and($pgSql)->toContain('"body" TEXT NOT NULL')
+            ->and($mysqlSql)->toContain('`author_id` MEDIUMINT NOT NULL')
+            ->and($mysqlSql)->toContain('`status` TINYINT NOT NULL')
+            ->and($mysqlSql)->toContain('`body` MEDIUMTEXT NOT NULL');
     });
 });

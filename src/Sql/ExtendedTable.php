@@ -6,6 +6,7 @@ namespace Laminas\Db\Extra\Sql;
 
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Adapter\Platform\Sql92 as DefaultAdapterPlatform;
+use Laminas\Db\Extra\Sql\Columns\PlatformAwareColumnInterface;
 use Laminas\Db\Sql\Ddl\Column\ColumnInterface;
 use Laminas\Db\Sql\Ddl\Constraint\PrimaryKey;
 use Laminas\Db\Sql\Ddl\Constraint\UniqueKey;
@@ -66,22 +67,34 @@ class ExtendedTable extends CreateTable
         $platform     = $adapterPlatform ?? new DefaultAdapterPlatform();
         $platformName = strtolower($platform->getName());
 
-        if (in_array($platformName, ['sqlite', 'postgresql'], true)) {
-            $originalConstraints = $this->constraints;
+        $originalColumns = $this->columns;
+        $this->columns   = array_map(
+            static fn(ColumnInterface $column): ColumnInterface => $column instanceof PlatformAwareColumnInterface
+                ? $column->forPlatform($platform)
+                : $column,
+            $this->columns
+        );
 
-            $this->constraints = array_values(array_filter(
-                $this->constraints,
-                static fn($constraint): bool => ! $constraint instanceof Index
-            ));
+        try {
+            if (in_array($platformName, ['sqlite', 'postgresql'], true)) {
+                $originalConstraints = $this->constraints;
 
-            try {
-                return parent::getSqlString($adapterPlatform);
-            } finally {
-                $this->constraints = $originalConstraints;
+                $this->constraints = array_values(array_filter(
+                    $this->constraints,
+                    static fn($constraint): bool => ! $constraint instanceof Index
+                ));
+
+                try {
+                    return parent::getSqlString($adapterPlatform);
+                } finally {
+                    $this->constraints = $originalConstraints;
+                }
             }
-        }
 
-        return parent::getSqlString($adapterPlatform);
+            return parent::getSqlString($adapterPlatform);
+        } finally {
+            $this->columns = $originalColumns;
+        }
     }
 
     public function getIndexSqlStatements(?PlatformInterface $adapterPlatform = null): array
