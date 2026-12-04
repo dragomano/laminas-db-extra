@@ -7,4 +7,6 @@ namespace Laminas\Db\Extra\Sql\Migrations;
 interface TableUpgraderInterface
 {
     public function upgrade(): void;
+
+    public function updateTable(): void;
 }

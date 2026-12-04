@@ -78,10 +78,7 @@ describe('AbstractInstaller', function () {
 
                 public function __construct($sql) {}
 
-                public function upgrade(): void
-                {
-                    self::$updateTableCalled = true;
-                }
+                public function upgrade(): void {}
 
                 public function updateTable(): void
                 {
@@ -103,9 +100,8 @@ describe('AbstractInstaller', function () {
     });
 
     it('constructs with provided sql', function () {
-        $installer = ($this->createTestInstaller)();
-
-        $accessor = new ReflectionAccessor($installer);
+        $installer   = ($this->createTestInstaller)();
+        $accessor    = new ReflectionAccessor($installer);
         $sqlProperty = $accessor->getProperty('sql');
 
         expect($sqlProperty)->toBe($this->sql);
@@ -121,30 +117,27 @@ describe('AbstractInstaller', function () {
 
     it('install returns true', function () {
         $installer = ($this->createTestInstaller)();
-
-        $result = $installer->install();
+        $result    = $installer->install();
 
         expect($result)->toBeTrue();
     });
 
     it('uninstall returns true', function () {
         $installer = ($this->createTestInstaller)();
-
-        $result = $installer->uninstall();
+        $result    = $installer->uninstall();
 
         expect($result)->toBeTrue();
     });
 
     it('upgrade returns true', function () {
         $installer = ($this->createTestInstaller)();
-
-        $result = $installer->upgrade();
+        $result    = $installer->upgrade();
 
         expect($result)->toBeTrue();
     });
 
     it('processTables calls createTable and insertDefaultData on install', function () {
-        $mockCreator = ($this->createMockCreator)();
+        $mockCreator  = ($this->createMockCreator)();
         $creatorClass = get_class($mockCreator);
 
         $accessor = new ReflectionAccessor($creatorClass);
@@ -152,7 +145,6 @@ describe('AbstractInstaller', function () {
         $accessor->setProperty('insertDefaultDataCalled', false);
 
         $installer = ($this->createTestInstaller)([$creatorClass], []);
-
         $installer->install();
 
         expect($accessor->getProperty('createTableCalled'))->toBeTrue()
@@ -160,14 +152,13 @@ describe('AbstractInstaller', function () {
     });
 
     it('processTables calls dropTable on uninstall', function () {
-        $mockCreator = ($this->createMockCreator)();
+        $mockCreator  = ($this->createMockCreator)();
         $creatorClass = get_class($mockCreator);
 
         $accessor = new ReflectionAccessor($creatorClass);
         $accessor->setProperty('dropTableCalled', false);
 
         $installer = ($this->createTestInstaller)([$creatorClass], []);
-
         $installer->uninstall();
 
         expect($accessor->getProperty('dropTableCalled'))->toBeTrue();
@@ -175,21 +166,21 @@ describe('AbstractInstaller', function () {
 
     it('processTables skips non TableCreatorInterface instances', function () {
         $installer = ($this->createTestInstaller)(['stdClass'], []);
-
-        $result = $installer->install();
+        $result    = $installer->install();
 
         expect($result)->toBeTrue();
     });
 
     it('processUpgradeTasks calls updateTable on upgraders', function () {
-        $mockUpgrader = ($this->createMockUpgrader)();
+        expect(method_exists(TableUpgraderInterface::class, 'updateTable'))->toBeTrue();
+
+        $mockUpgrader  = ($this->createMockUpgrader)();
         $upgraderClass = get_class($mockUpgrader);
 
         $accessor = new ReflectionAccessor($upgraderClass);
         $accessor->setProperty('updateTableCalled', false);
 
         $installer = ($this->createTestInstaller)([], [$upgraderClass]);
-
         $installer->upgrade();
 
         expect($accessor->getProperty('updateTableCalled'))->toBeTrue();
@@ -197,8 +188,7 @@ describe('AbstractInstaller', function () {
 
     it('processUpgradeTasks skips non TableUpgraderInterface instances', function () {
         $installer = ($this->createTestInstaller)([], ['stdClass']);
-
-        $result = $installer->upgrade();
+        $result    = $installer->upgrade();
 
         expect($result)->toBeTrue();
     });
