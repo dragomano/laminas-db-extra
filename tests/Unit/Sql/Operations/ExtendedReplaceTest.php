@@ -6,11 +6,16 @@ use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\AdapterInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
+use Laminas\Db\Adapter\Platform\Postgresql;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Result\ResultSetWrapper;
 use Laminas\Db\Extra\Sql\ExtendedSql;
 use Laminas\Db\Extra\Sql\Operations\ExtendedReplace;
 use Laminas\Db\ResultSet\ResultSet;
+use Laminas\Db\Sql\Exception\InvalidArgumentException;
+use Laminas\Db\Sql\Expression;
+use Laminas\Db\Sql\Select;
+use Laminas\Db\Sql\Sql;
 use Tests\ReflectionAccessor;
 
 describe('ExtendedReplace', function () {
@@ -120,6 +125,7 @@ describe('ExtendedReplace', function () {
             $this->replace->into('test_table');
             $this->replace->columns(['id', 'name', 'email']);
             $this->replace->values([1, 'John Doe', 'john@example.com']);
+            $this->replace->setConflictKeys(['id']);
 
             $this->platform->shouldReceive('getName')->andReturn('PostgreSQL');
             $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(function ($identifier) {
@@ -131,7 +137,7 @@ describe('ExtendedReplace', function () {
                 ->andReturnUsing(function ($sql, $params) {
                     expect($sql)->toContain(/** @lang text */ 'INSERT INTO "test_table"')
                         ->and($sql)->toContain('VALUES (?,?,?)')
-                        ->and($sql)->toContain('ON CONFLICT ("id") DO UPDATE SET')
+                        ->and($sql)->toEndWith('ON CONFLICT ("id") DO UPDATE SET "name" = EXCLUDED."name", "email" = EXCLUDED."email"')
                         ->and($params)->toBe([1, 'John Doe', 'john@example.com']);
 
                     return $this->result;
@@ -158,7 +164,7 @@ describe('ExtendedReplace', function () {
                 ->andReturnUsing(function ($sql, $params) {
                     expect($sql)->toContain(/** @lang text */ 'INSERT INTO "test_table"')
                         ->and($sql)->toContain('VALUES (?,?,?)')
-                        ->and($sql)->toContain('ON CONFLICT ("name","email") DO UPDATE SET')
+                        ->and($sql)->toEndWith('ON CONFLICT ("name","email") DO UPDATE SET "id" = EXCLUDED."id"')
                         ->and($params)->toBe([1, 'John Doe', 'john@example.com']);
 
                     return $this->result;
@@ -188,6 +194,7 @@ describe('ExtendedReplace', function () {
             $this->replace->columns(['id', 'name', 'email']);
             $this->replace->values([1, 'John Doe', 'john@example.com']);
             $this->replace->setReturning(['id', 'name', 'email']);
+            $this->replace->setConflictKeys(['id']);
 
             $this->platform->shouldReceive('getName')->andReturn('PostgreSQL');
             $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(function ($identifier) {
@@ -310,6 +317,7 @@ describe('ExtendedReplace', function () {
             ];
 
             $this->replace->into('test_table');
+            $this->replace->setConflictKeys(['id']);
 
             $this->platform->shouldReceive('getName')->andReturn('PostgreSQL');
             $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(function ($identifier) {
@@ -389,6 +397,7 @@ describe('ExtendedReplace', function () {
 
             $this->replace->into('test_table');
             $this->replace->setReturning(['id', 'name', 'email']);
+            $this->replace->setConflictKeys(['id']);
 
             $this->platform->shouldReceive('getName')->andReturn('PostgreSQL');
             $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(function ($identifier) {
@@ -409,6 +418,44 @@ describe('ExtendedReplace', function () {
 
             expect($result)->toBeInstanceOf(ResultSetWrapper::class);
         });
+    });
+
+    it('requires explicit PostgreSQL conflict keys and handles a key-only row', function () {
+        $replace = new ExtendedReplace('items');
+        $replace->values(['id' => new Expression('1')]);
+
+        expect(fn() => $replace->getSqlString(new Postgresql()))
+            ->toThrow(InvalidArgumentException::class, 'setConflictKeys()');
+
+        expect($replace->setConflictKeys(['id'])->getSqlString(new Postgresql()))
+            ->toBe('INSERT INTO "items" ("id") VALUES (1) ON CONFLICT ("id") DO NOTHING');
+
+        $replace = (new ExtendedReplace('items'))->setConflictKeys(['id'])->select(new Select('source'));
+        expect(fn() => $replace->getSqlString(new Postgresql()))
+            ->toThrow(InvalidArgumentException::class, 'Specify target columns');
+    });
+
+    it('renders and prepares single, batch and empty replacements through Laminas Sql', function () {
+        $adapter = new Adapter(['driver' => 'Pdo_Sqlite', 'database' => ':memory:']);
+        $adapter->query('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)', Adapter::QUERY_MODE_EXECUTE);
+        $sql = new Sql($adapter);
+
+        $replace = new ExtendedReplace('items', returning: 'id');
+        $replace->values(['id' => 1, 'name' => new Expression('upper(?)', ['first'])]);
+        expect((new ExtendedReplace('items'))->values(['id' => null])->getSqlString())->toStartWith('REPLACE INTO "items"')
+            ->and($sql->buildSqlString($replace))->toEndWith('RETURNING "id"');
+        expect($sql->prepareStatementForSqlObject($replace)->execute()->current())->toBe(['id' => 1]);
+        $replace->values(['id' => 1, 'name' => new Expression('upper(?)', ['new'])]);
+        $replace->executeReplace($adapter);
+
+        $replace->batch([['id' => 1, 'name' => 'changed'], ['name' => 'second', 'id' => 2]]);
+        expect($sql->buildSqlString($replace))->toContain('VALUES (\'1\',\'changed\'),(\'2\',\'second\')');
+        expect(iterator_to_array($sql->prepareStatementForSqlObject($replace)->execute()))
+            ->toBe([['id' => 1], ['id' => 2]]);
+
+        $replace->batch([]);
+        expect($sql->buildSqlString($replace))->toBe('SELECT 1 WHERE 0 = 1')
+            ->and($sql->prepareStatementForSqlObject($replace)->execute()->current())->toBeFalse();
     });
 
     describe('ExtendedInsert methods integration', function () {
@@ -551,14 +598,14 @@ describe('ExtendedReplace', function () {
 
 
         it('throws exception when no values specified', function () {
-            $this->replace->into('test_table')->columns(['id']);
+            $this->replace->into('test_table');
 
             $this->platform->shouldReceive('getName')->andReturn('MySQL');
             $this->platform->shouldReceive('quoteIdentifier')->with('test_table')->andReturn('`test_table`');
             $this->platform->shouldReceive('quoteIdentifier')->with('id')->andReturn('`id`');
 
             expect(fn() => $this->replace->executeReplace($this->adapter))
-                ->toThrow(Exception::class);
+                ->toThrow(InvalidArgumentException::class, 'Columns and values must be specified');
         });
     });
 });

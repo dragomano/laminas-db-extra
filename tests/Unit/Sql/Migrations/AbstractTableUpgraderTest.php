@@ -7,13 +7,20 @@ use Laminas\Db\Adapter\Driver\ConnectionInterface;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
+use Laminas\Db\Extra\Sql\Columns\AutoIncrementInteger;
+use Laminas\Db\Extra\Sql\Columns\MediumInteger;
 use Laminas\Db\Extra\Sql\Columns\MediumText;
+use Laminas\Db\Extra\Sql\Columns\SmallInteger;
+use Laminas\Db\Extra\Sql\Columns\TinyInteger;
+use Laminas\Db\Extra\Sql\Columns\UnsignedInteger;
 use Laminas\Db\Extra\Sql\ExtendedSql;
 use Laminas\Db\Extra\Sql\Migrations\AbstractTableUpgrader;
+use Laminas\Db\Extra\Sql\Migrations\SqliteColumnChanger;
 use Laminas\Db\Extra\Sql\TransactionInterface;
 use Laminas\Db\ResultSet\ResultSetInterface;
 use Laminas\Db\Sql\Ddl\Column\Column;
 use Laminas\Db\Sql\Ddl\Column\Integer;
+use Laminas\Db\Sql\Ddl\Column\Text;
 use Laminas\Db\Sql\Ddl\Column\Varchar;
 use Laminas\Db\Sql\SqlInterface;
 use Tests\ReflectionAccessor;
@@ -22,7 +29,7 @@ describe('AbstractTableUpgrader', function () {
     beforeEach(function () {
         $this->adapter = mock(ExtendedAdapterInterface::class);
         $this->adapter->shouldReceive('getDriver')->andReturn(mock());
-        $this->adapter->shouldReceive('getTitle')->andReturn('MySQL');
+        $this->adapter->shouldReceive('getTitle')->andReturn('MySQL')->byDefault();
 
         $this->platform = mock(PlatformInterface::class);
         $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "\"$id\"");
@@ -227,7 +234,7 @@ describe('AbstractTableUpgrader', function () {
         expect($column->getDefault())->toBe('test_default');
     });
 
-    it('defines column with text type using default match case', function () {
+    it('defines a text column', function () {
         $upgrader = new ReflectionAccessor($this->upgrader);
 
         $column = $upgrader->callMethod('defineColumn', [
@@ -239,9 +246,8 @@ describe('AbstractTableUpgrader', function () {
             ],
         ]);
 
-        expect($column)->toBeInstanceOf(Column::class)
-            ->and($column->getName())->toBe('text_column')
-            ->and($column->getOptions()['type'])->toBe('text');
+        expect($column)->toBeInstanceOf(Text::class)
+            ->and($column->getName())->toBe('text_column');
     });
 
     it('drops column in sqlite preserving table prefix and quoting identifiers', function () {
@@ -304,11 +310,12 @@ describe('AbstractTableUpgrader', function () {
         ['test_column', ['type' => 'varchar', 'size' => 100, 'nullable' => true, 'default' => 'default_value'], Varchar::class],
         ['test_int', ['type' => 'int', 'size' => 10, 'nullable' => false, 'default' => 0], Integer::class],
         ['test_content', ['type' => 'mediumtext', 'nullable' => true], MediumText::class],
-        ['test_auto_increment', ['type' => 'integer', 'auto_increment' => true], Column::class],
-        ['test_tinyint', ['type' => 'tinyint', 'size' => 4], Column::class],
-        ['test_smallint', ['type' => 'smallint', 'size' => 6], Column::class],
-        ['test_mediumint', ['type' => 'mediumint', 'size' => 8], Column::class],
-        ['test_unsigned_int', ['type' => 'integer', 'unsigned' => true], Column::class],
+        ['test_auto_increment', ['type' => 'integer', 'auto_increment' => true], AutoIncrementInteger::class],
+        ['test_tinyint', ['type' => 'tinyint', 'size' => 4], TinyInteger::class],
+        ['test_smallint', ['type' => 'smallint', 'size' => 6], SmallInteger::class],
+        ['test_mediumint', ['type' => 'mediumint', 'size' => 8], MediumInteger::class],
+        ['test_unsigned_int', ['type' => 'integer', 'unsigned' => true], UnsignedInteger::class],
+        ['custom_column', ['type' => 'custom'], Column::class],
     ]);
 
     it('defines columns correctly', function ($columnName, $params, $expectedClass) {
@@ -401,18 +408,15 @@ describe('AbstractTableUpgrader', function () {
         expect(true)->toBeTrue();
     });
 
-    it('renames column when changing with different name', function () {
+    it('renames a column when no new definition is specified', function () {
         $this->sql->shouldReceive('columnExists')->with('old_table', 'old_col')->andReturn(true);
         $this->sql->shouldReceive('getPrefix')->andReturn('smf_');
 
-        $this->adapter->shouldReceive('query')
+        $this->adapter->shouldReceive('query')->once()
             ->with(/** @lang text */ 'ALTER TABLE "smf_old_table" RENAME COLUMN "old_col" TO "new_col"', Adapter::QUERY_MODE_EXECUTE);
-        $this->sql->shouldReceive('buildSqlString')->andReturn(/** @lang text */ 'ALTER TABLE smf_old_table CHANGE new_col INT');
-        $this->adapter->shouldReceive('query')
-            ->with(/** @lang text */ 'ALTER TABLE smf_old_table CHANGE new_col INT', Adapter::QUERY_MODE_EXECUTE);
 
         $upgrader = new ReflectionAccessor($this->upgrader);
-        $upgrader->callMethod('alterColumn', ['change', 'old_col', ['type' => 'int'], 'new_col']);
+        $upgrader->callMethod('alterColumn', ['change', 'old_col', [], 'new_col']);
 
         expect(true)->toBeTrue();
     });
@@ -471,16 +475,184 @@ describe('AbstractTableUpgrader', function () {
         $this->sql->shouldReceive('columnExists')->with('old_table', 'old_col')->andReturn(true);
         $this->sql->shouldReceive('getPrefix')->andReturn('smf_');
 
-        $this->adapter->shouldReceive('query')
-            ->with(/** @lang text */ 'ALTER TABLE "smf_old_table" RENAME COLUMN "old_col" TO "new_col"', Adapter::QUERY_MODE_EXECUTE);
-        $this->sql->shouldReceive('buildSqlString')->andReturn(/** @lang text */ 'ALTER TABLE smf_old_table CHANGE new_col INT');
-        $this->adapter->shouldReceive('query')
-            ->with(/** @lang text */ 'ALTER TABLE smf_old_table CHANGE new_col INT', Adapter::QUERY_MODE_EXECUTE);
+        $sql = 'ALTER TABLE "smf_old_table" CHANGE COLUMN "old_col" "new_col" INTEGER(255) NOT NULL';
+        $this->platform->shouldReceive('quoteIdentifierInFragment')->andReturnUsing(fn($id) => "\"$id\"");
+        $this->sql->shouldReceive('buildSqlString')->once()->andReturnUsing(fn($ddl) => $ddl->getSqlString($this->platform));
+        $this->adapter->shouldReceive('query')->once()->with(
+            Mockery::on(fn(string $query): bool => preg_replace('/\s+/', ' ', $query) === $sql),
+            Adapter::QUERY_MODE_EXECUTE
+        );
 
         $upgrader = new ReflectionAccessor($this->upgrader);
         $upgrader->callMethod('changeColumn', ['old_col', 'new_col', ['type' => 'int']]);
 
         expect(true)->toBeTrue();
+    });
+
+    it('alters PostgreSQL type, default and nullability before renaming in a transaction', function (bool $fail) {
+        $this->adapter->shouldReceive('getTitle')->andReturn('PostgreSQL');
+        $this->sql->shouldReceive('columnExists')->with('old_table', 'old_col')->andReturn(true);
+        $this->sql->shouldReceive('getPrefix')->andReturn('smf_');
+
+        $transaction = mock(TransactionInterface::class);
+
+        $this->sql->shouldReceive('getTransaction')->once()->andReturn($transaction);
+
+        $transaction->shouldReceive('begin')->once()->andReturn(mock(ConnectionInterface::class));
+        $transaction->shouldReceive($fail ? 'rollback' : 'commit')->once()->andReturn(mock(ConnectionInterface::class));
+
+        $sql = 'ALTER TABLE "smf_old_table" ALTER COLUMN "old_col" DROP DEFAULT, '
+            . 'ALTER COLUMN "old_col" TYPE INTEGER USING CAST("old_col" AS INTEGER), '
+            . 'ALTER COLUMN "old_col" DROP NOT NULL, ALTER COLUMN "old_col" SET DEFAULT \'4\'';
+
+        $this->adapter->shouldReceive('query')->once()->with($sql, Adapter::QUERY_MODE_EXECUTE);
+
+        $rename = $this->adapter->shouldReceive('query')->once()->with(
+            'ALTER TABLE "smf_old_table" RENAME COLUMN "old_col" TO "new_col"',
+            Adapter::QUERY_MODE_EXECUTE
+        );
+
+        $upgrade = fn() => (new ReflectionAccessor($this->upgrader))->callMethod(
+            'changeColumn',
+            ['old_col', 'new_col', ['type' => 'int', 'nullable' => true, 'default' => 4]]
+        );
+
+        if ($fail) {
+            $rename->andThrow(new RuntimeException('rename failed'));
+
+            expect($upgrade)->toThrow(RuntimeException::class, 'rename failed');
+        } else {
+            $upgrade();
+        }
+    })->with([false, true]);
+
+    it('changes a PostgreSQL definition without a rename', function () {
+        $this->adapter->shouldReceive('getTitle')->andReturn('PostgreSQL');
+        $this->sql->shouldReceive('columnExists')->with('old_table', 'title')->andReturn(true);
+        $this->sql->shouldReceive('getPrefix')->andReturn('');
+
+        $this->adapter->shouldReceive('query')->once()->with(
+            'ALTER TABLE "old_table" ALTER COLUMN "title" DROP DEFAULT, '
+            . 'ALTER COLUMN "title" TYPE TEXT USING CAST("title" AS TEXT), ALTER COLUMN "title" SET NOT NULL',
+            Adapter::QUERY_MODE_EXECUTE
+        );
+
+        $upgrader = new ReflectionAccessor($this->upgrader);
+        $upgrader->callMethod('changeColumn', ['title', 'title', ['type' => 'text']]);
+
+        expect($upgrader->callMethod('defineColumn', ['title', ['type' => 'text']]))->toBeInstanceOf(Text::class);
+        expect(fn() => $upgrader->callMethod('changeColumn', ['title', 'title', ['type' => 'auto_increment']]))
+            ->toThrow(InvalidArgumentException::class, 'sequence migration');
+    });
+
+    describe('changing a definition in SQLite', function () {
+        beforeEach(function () {
+            $this->sqlite = new ExtendedAdapter(['driver' => 'Pdo_Sqlite', 'database' => ':memory:', 'prefix' => 'app_']);
+            $this->pdo    = $this->sqlite->getDriver()->getConnection()->getResource();
+
+            $this->change = function (string $old, string $new, array $params): void {
+                $upgrader = new class (new ExtendedSql($this->sqlite)) extends AbstractTableUpgrader {
+                    protected string $tableName = 'posts';
+
+                    public function upgrade(): void {}
+                };
+
+                (new ReflectionAccessor($upgrader))->callMethod('changeColumn', [$old, $new, $params]);
+            };
+        });
+
+        it('preserves prefixed data, references, a view, index, trigger and generated column', function () {
+            $pdo = $this->pdo;
+            $pdo->exec(<<<'SQL'
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE categories (id INTEGER PRIMARY KEY);
+            CREATE TABLE app_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category INTEGER REFERENCES categories(id),
+                [score] TEXT CONSTRAINT nonnull NOT NULL ON CONFLICT FAIL DEFAULT ('2,' || '5')
+                    CONSTRAINT valid_score CHECK (length(score) > 0) UNIQUE,
+                    _rowid_ INTEGER GENERATED ALWAYS AS (score * 2) STORED
+            );
+            CREATE TABLE links (post INTEGER REFERENCES app_posts(id));
+            CREATE TABLE log (score INTEGER);
+            CREATE VIEW v_posts AS SELECT score FROM app_posts;
+            CREATE INDEX scores ON app_posts (score DESC);
+            CREATE TRIGGER track_score AFTER UPDATE OF score ON app_posts
+                BEGIN INSERT INTO log VALUES (NEW.score); END;
+            INSERT INTO categories VALUES (1);
+            INSERT INTO app_posts (id, category, score) VALUES (20, 1, '4'), (42, 1, '7');
+            DELETE FROM app_posts WHERE id = 42;
+            INSERT INTO links VALUES (20);
+            SQL);
+
+            ($this->change)('score', 'rating', ['type' => 'int', 'nullable' => true, 'default' => 3]);
+
+            expect($pdo->query('SELECT rating, _rowid_ FROM app_posts')->fetch(PDO::FETCH_ASSOC))
+                ->toBe(['rating' => 4, '_rowid_' => 8])
+                ->and($pdo->query('SELECT * FROM v_posts')->fetchColumn())->toBe(4)
+                ->and($pdo->query('PRAGMA index_info(scores)')->fetch(PDO::FETCH_ASSOC)['name'])->toBe('rating')
+                ->and($pdo->query('PRAGMA foreign_keys')->fetchColumn())->toBe(1)
+                ->and($pdo->query('PRAGMA foreign_key_check')->fetch())->toBeFalse();
+            $pdo->exec('INSERT INTO app_posts (category) VALUES (1)');
+            expect($pdo->lastInsertId())->toBe('43');
+            $pdo->exec('UPDATE app_posts SET rating = 8 WHERE id = 20');
+            expect($pdo->query('SELECT GROUP_CONCAT(rating) FROM app_posts ORDER BY id')->fetchColumn())->toBe('8,3')
+                ->and($pdo->query('SELECT score FROM log')->fetchColumn())->toBe(8);
+            expect(fn() => $pdo->exec('INSERT INTO app_posts (rating) VALUES (8)'))->toThrow(PDOException::class);
+        });
+
+        it('rolls back the rename and restores pragmas on incompatible data', function () {
+            $this->pdo->exec(<<<'SQL'
+            PRAGMA legacy_alter_table = ON;
+            CREATE TABLE app_posts (id INTEGER PRIMARY KEY, value TEXT);
+            INSERT INTO app_posts VALUES (1, NULL);
+            SQL);
+            expect(fn() => ($this->change)('value', 'rating', ['type' => 'int']))->toThrow(PDOException::class)
+                ->and($this->pdo->query('SELECT value FROM app_posts')->fetchColumn())->toBeNull()
+                ->and($this->pdo->query('PRAGMA legacy_alter_table')->fetchColumn())->toBe(1);
+
+            $this->pdo->beginTransaction();
+            expect(fn() => ($this->change)('value', 'value', ['type' => 'int']))
+                ->toThrow(RuntimeException::class, 'outside an existing transaction');
+            $this->pdo->rollBack();
+        });
+
+        it('rejects a definition that would break an existing foreign key', function () {
+            $this->pdo->exec(<<<'SQL'
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE parent (id TEXT PRIMARY KEY);
+            CREATE TABLE app_posts (ref TEXT REFERENCES parent(id));
+            INSERT INTO parent VALUES ('004');
+            INSERT INTO app_posts VALUES ('004');
+            SQL);
+
+            expect(fn() => ($this->change)('ref', 'ref', ['type' => 'integer']))
+                ->toThrow(RuntimeException::class, 'violate foreign key constraints')
+                ->and($this->pdo->query('SELECT ref FROM app_posts')->fetchColumn())->toBe('004')
+                ->and($this->pdo->query('PRAGMA foreign_keys')->fetchColumn())->toBe(1);
+        });
+
+        it('changes a bracket-quoted column in a WITHOUT ROWID table', function () {
+            $this->pdo->exec("CREATE TABLE app_posts (id INTEGER PRIMARY KEY, [value] TEXT DEFAULT X'0a') WITHOUT ROWID");
+            $this->pdo->exec("INSERT INTO app_posts VALUES (1, 'content')");
+
+            ($this->change)('value', 'value', ['type' => 'text', 'default' => 'new default']);
+            $this->pdo->exec('INSERT INTO app_posts (id) VALUES (2)');
+            expect($this->pdo->query('SELECT value FROM app_posts ORDER BY id')->fetchAll(PDO::FETCH_COLUMN))
+                ->toBe(['content', 'new default']);
+        });
+
+        it('rejects missing tables, unknown columns and implicit primary key migrations', function () {
+            $this->pdo->exec('CREATE TABLE app_posts (value INTEGER)');
+            $changer = new SqliteColumnChanger($this->sqlite);
+
+            expect(fn() => $changer->change('missing', 'value', new Integer('value')))
+                ->toThrow(RuntimeException::class, 'require an ordinary table')
+                ->and(fn() => $changer->change('app_posts', 'missing', new Integer('missing')))
+                ->toThrow(RuntimeException::class, 'column definition was not found')
+                ->and(fn() => ($this->change)('value', 'value', ['type' => 'auto_increment']))
+                ->toThrow(RuntimeException::class, 'explicit primary key migration');
+        });
     });
 
     it('drops column using dropColumn method for MySQL', function () {

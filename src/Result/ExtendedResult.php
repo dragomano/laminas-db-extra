@@ -51,7 +51,7 @@ readonly class ExtendedResult implements ExtendedResultInterface
         }
 
         $singleValue = $this->result->getGeneratedValue($name);
-        if ($singleValue === null || $singleValue === '' || $singleValue === 0 || $singleValue === '0') {
+        if (in_array($singleValue, [null, '', 0, '0'], true)) {
             return [];
         }
 
@@ -217,7 +217,7 @@ readonly class ExtendedResult implements ExtendedResultInterface
         for ($i = 0; $i < $length; $i++) {
             $char = $queryString[$i];
 
-            if ($char === "'" || $char === '"' || $char === '`') {
+            if (in_array($char, ["'", '"', '`'], true)) {
                 $i = $this->skipQuotedSegment($queryString, $i, $length);
 
                 continue;
@@ -270,7 +270,7 @@ readonly class ExtendedResult implements ExtendedResultInterface
             while ($pos < $length && $depth > 0) {
                 $char = $queryString[$pos];
 
-                if ($char === "'" || $char === '"' || $char === '`') {
+                if (in_array($char, ["'", '"', '`'], true)) {
                     $pos = $this->skipQuotedSegment($queryString, $pos, $length);
                 } elseif ($char === '(') {
                     $depth++;

@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Sql\Migrations;
 
+use InvalidArgumentException;
 use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\Driver\StatementInterface;
+use Laminas\Db\Extra\Sql\Columns\AutoIncrementInteger;
+use Laminas\Db\Extra\Sql\Columns\MediumInteger;
 use Laminas\Db\Extra\Sql\Columns\MediumText;
+use Laminas\Db\Extra\Sql\Columns\SmallInteger;
+use Laminas\Db\Extra\Sql\Columns\TinyInteger;
+use Laminas\Db\Extra\Sql\Columns\UnsignedInteger;
 use Laminas\Db\Extra\Sql\ExtendedSqlInterface;
 use Laminas\Db\ResultSet\ResultSet;
 use Laminas\Db\Sql\Ddl\AlterTable;
 use Laminas\Db\Sql\Ddl\Column\Column;
 use Laminas\Db\Sql\Ddl\Column\ColumnInterface;
 use Laminas\Db\Sql\Ddl\Column\Integer;
+use Laminas\Db\Sql\Ddl\Column\Text;
 use Laminas\Db\Sql\Ddl\Column\Varchar;
 use Laminas\Db\Sql\SqlInterface;
 use Throwable;
@@ -34,10 +41,21 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
 
     protected function defineColumn(string $columnName, array $params = []): ColumnInterface
     {
-        $type     = $params['type'] ?? 'varchar';
+        $type     = strtolower($params['type'] ?? 'varchar');
         $size     = $params['size'] ?? 255;
         $nullable = $params['nullable'] ?? false;
         $default  = $params['default'] ?? null;
+        $options  = array_intersect_key($params, ['unsigned' => true]);
+
+        if (($params['auto_increment'] ?? $params['autoincrement'] ?? false) || $type === 'auto_increment') {
+            return new AutoIncrementInteger(
+                $columnName,
+                $nullable,
+                $default,
+                $options,
+                $this->sql->getAdapter()->getPlatform()
+            );
+        }
 
         $column = match ($type) {
             'mediumtext' => new MediumText(
@@ -47,12 +65,20 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
                 platform: $this->sql->getAdapter()->getPlatform()
             ),
             'varchar'    => new Varchar($columnName, $size, $nullable, $default),
-            'int'        => new Integer($columnName, $nullable, $default),
+            'text'       => new Text($columnName, nullable: $nullable, default: $default),
+            'tinyint'    => new TinyInteger($columnName, $nullable, $default, $options, $this->sql->getAdapter()->getPlatform()),
+            'smallint'   => new SmallInteger($columnName, $nullable, $default, $options),
+            'mediumint'  => new MediumInteger($columnName, $nullable, $default, $options, $this->sql->getAdapter()->getPlatform()),
+            'int',
+            'integer'    => ! empty($options['unsigned'])
+                ? new UnsignedInteger($columnName, $nullable, $default, $options)
+                : new Integer($columnName, $nullable, $default),
             default      => new Column($columnName, $nullable, $default, options: ['type' => $type]),
         };
 
-        if ($type === 'int' && $size) {
-            $column->setOption('length', $size);
+        $integerSize = $type === 'int' ? $size : ($params['size'] ?? null);
+        if ($column instanceof Integer && $integerSize) {
+            $column->setOption('length', $integerSize);
         }
 
         return $column;
@@ -100,20 +126,86 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         if ($action === 'add') {
             $alter->addColumn($this->defineColumn($columnName, $params));
         } elseif ($action === 'change') {
-            if ($columnName !== $newName) {
-                $this->renameColumn($columnName, $newName);
-            }
+            $this->changeColumnDefinition($alter, $columnName, $newName ?? $columnName, $params);
 
-            if ($params) {
-                $alter->changeColumn($newName, $this->defineColumn($newName, $params));
-            } else {
-                return;
-            }
+            return;
         } elseif ($action === 'drop') {
             $alter->dropColumn($columnName);
         }
 
         $this->executeSql($alter);
+    }
+
+    private function changeColumnDefinition(AlterTable $alter, string $oldName, string $newName, array $params): void
+    {
+        if ($params === []) {
+            if ($oldName !== $newName) {
+                $this->renameColumn($oldName, $newName);
+            }
+
+            return;
+        }
+
+        $column = $this->defineColumn($newName, $params);
+        switch (strtolower($this->sql->getAdapter()->getTitle())) {
+            case 'sqlite':
+                (new SqliteColumnChanger($this->sql->getAdapter()))->change($this->getFullTableName(), $oldName, $column);
+
+                return;
+            case 'postgresql':
+                $this->changePostgresqlColumn($oldName, $column);
+
+                return;
+            default:
+                $alter->changeColumn($oldName, $column);
+                $this->executeSql($alter);
+        }
+    }
+
+    private function changePostgresqlColumn(string $oldName, ColumnInterface $column): void
+    {
+        if ($column instanceof AutoIncrementInteger) {
+            throw new InvalidArgumentException('Changing a PostgreSQL column to SERIAL requires an explicit sequence migration');
+        }
+
+        $platform = $this->sql->getAdapter()->getPlatform();
+        $table    = $platform->quoteIdentifier($this->getFullTableName());
+        $name     = $platform->quoteIdentifier($oldName);
+        $type     = $column->getExpressionData()[0][1][1];
+        $type     = preg_replace('/^(INTEGER|SMALLINT|BIGINT|INT)\(\d+\)$/i', '$1', $type);
+
+        $castType = $column instanceof Varchar ? 'TEXT' : $type;
+        $nullable = $column->isNullable() ? 'DROP NOT NULL' : 'SET NOT NULL';
+        $changes  = [
+            "ALTER COLUMN $name DROP DEFAULT",
+            "ALTER COLUMN $name TYPE $type USING CAST($name AS $castType)",
+            "ALTER COLUMN $name $nullable",
+        ];
+
+        if ($column->getDefault() !== null) {
+            $default   = $platform->quoteValue($column->getDefault());
+            $changes[] = "ALTER COLUMN $name SET DEFAULT $default";
+        }
+
+        $sql = "ALTER TABLE $table " . implode(', ', $changes);
+        if ($oldName === $column->getName()) {
+            $this->query($sql);
+
+            return;
+        }
+
+        $transaction = $this->sql->getTransaction();
+        $transaction->begin();
+
+        try {
+            $this->query($sql);
+            $this->renameColumn($oldName, $column->getName());
+            $transaction->commit();
+        } catch (Throwable $e) {
+            $transaction->rollback();
+
+            throw $e;
+        }
     }
 
     protected function renameColumn(string $oldName, string $newName): void
