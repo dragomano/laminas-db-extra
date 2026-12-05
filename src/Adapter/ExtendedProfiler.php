@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Adapter;
 
+use Laminas\Db\Adapter\Platform\Mysql;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
+use Laminas\Db\Adapter\Platform\Postgresql;
 use Laminas\Db\Adapter\Profiler\Profiler;
 use Laminas\Db\Adapter\StatementContainerInterface;
 use Laminas\Db\Sql\Exception\InvalidArgumentException;
@@ -33,7 +35,9 @@ class ExtendedProfiler extends Profiler
                 $profileInformation['sql'] = $target->getSql();
             }
 
-            $profileInformation['parameters'] = clone $target->getParameterContainer();
+            $parameters = $target->getParameterContainer();
+
+            $profileInformation['parameters'] = $parameters === null ? null : clone $parameters;
         } elseif (is_string($target)) {
             $profileInformation['sql'] = $target;
         } else {
@@ -49,9 +53,9 @@ class ExtendedProfiler extends Profiler
 
     protected function captureBacktrace(): ?array
     {
-        $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 20);
-
+        $backtrace     = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 20);
         $relevantFrame = null;
+
         foreach ($backtrace as $frame) {
             if (! $this->isFrameIgnored($frame) && $this->isFrameRelevant($frame)) {
                 $relevantFrame = $frame;
@@ -74,16 +78,17 @@ class ExtendedProfiler extends Profiler
 
     protected function isFrameIgnored(array $frame): bool
     {
-        $file     = $frame['file'] ?? '';
-        $function = $frame['function'] ?? '';
-        $class    = $frame['class'] ?? '';
+        $file        = str_replace('\\', '/', $frame['file'] ?? '');
+        $function    = $frame['function'] ?? '';
+        $class       = ltrim($frame['class'] ?? '', '\\');
+        $fromPackage = str_starts_with($class, 'Laminas\\Db\\Extra\\');
 
-        return str_contains(strtolower($function), 'profiler')
-            || str_contains($file, 'Profiler')
-            || str_contains($class, 'Laminas')
-            || str_starts_with($file, '/usr/')
+        return stripos($function, 'profiler') !== false
+            || str_ends_with(strtolower($file), 'profiler.php')
+            || $function === 'captureBacktrace'
             || str_starts_with($file, 'phar://')
-            || $function === 'captureBacktrace';
+            || preg_match('~^(?:[a-z]:)?/(?:usr|windows)/~i', $file) === 1
+            || (! $fromPackage && (str_starts_with($class, 'Laminas\\') || str_contains('/' . strtolower($file), '/vendor/')));
     }
 
     protected function isFrameRelevant(array $frame): bool
@@ -96,173 +101,220 @@ class ExtendedProfiler extends Profiler
 
     protected function getRealSqlFromStatement(StatementContainerInterface $statement): string
     {
-        $sql    = $statement->getSql();
-        $params = $statement->getParameterContainer()?->getNamedArray() ?? [];
+        $parameters = $statement->getParameterContainer()?->getNamedArray() ?? [];
 
-        uksort($params, fn($a, $b): int => strlen((string) $b) <=> strlen((string) $a));
-
-        foreach ($params as $key => $value) {
-            $placeholder = ':' . $key;
-
-            if ($value === null) {
-                $escapedValue = 'NULL';
-            } else {
-                $escapedValue = $this->platform->quoteTrustedValue($value);
-            }
-
-            $sql = str_replace($placeholder, $escapedValue, $sql);
-        }
-
-        $sql = preg_replace("/LIMIT\s+'?(\d+)'?/", 'LIMIT $1', (string) $sql);
-        $sql = preg_replace("/OFFSET\s+'?(\d+)'?/", 'OFFSET $1', (string) $sql);
-        $sql = preg_replace('/`([^`]+)`/', '$1', (string) $sql);
-
-        return $this->formatSql($sql);
+        return $this->renderSql($statement->getSql(), 0, $parameters);
     }
 
     protected function formatSql(string $sql, int $indentLevel = 0): string
     {
-        $sql       = preg_replace('/\s+/', ' ', trim($sql));
-        $indent    = str_repeat('    ', $indentLevel);
-        $subIndent = str_repeat('    ', $indentLevel + 1);
+        return $this->renderSql($sql, $indentLevel, []);
+    }
 
-        $sql = preg_replace_callback(
-            '/(SELECT)\s+(.*?)(\s+FROM)/is',
-            function ($matches) use ($indent, $subIndent) {
-                $selectPart = trim($matches[2]);
-                $columns    = $this->splitColumnsSmart($selectPart);
+    private function renderSql(string $sql, int $indentLevel, array $parameters): string
+    {
+        $opaque     = [];
+        $positional = array_filter($parameters, is_int(...), ARRAY_FILTER_USE_KEY);
+        $positional = $positional === [] ? array_values($parameters) : $positional;
+        $position   = 0;
 
-                if (count($columns) <= 2 && strlen($selectPart) < self::MAX_SELECT_LENGTH_FOR_FORMATTING) {
-                    return $indent . $matches[1] . ' ' . $selectPart . $matches[3];
+        $code = preg_replace_callback(
+            $this->sqlTokenPattern(),
+            function (array $match) use ($parameters, $positional, &$position, &$opaque): string {
+                $token = $match[0];
+
+                if (isset($match['placeholder'])) {
+                    $bindings = $parameters;
+                    $key      = substr($token, 1);
+
+                    if ($token === '?') {
+                        $bindings = $positional;
+                        $key      = $position++;
+                    } elseif (array_key_exists($token, $bindings)) {
+                        $key = $token;
+                    }
+
+                    if (! array_key_exists($key, $bindings)) {
+                        return $token;
+                    }
+
+                    $value = $bindings[$key];
+                    $token = $value === null ? 'NULL' : $this->platform->quoteTrustedValue($value);
                 }
 
-                $formatted  = $indent . $matches[1] . "\n";
-                $formatted .= $subIndent . implode(",\n" . $subIndent, $columns);
+                // Restore quoted values only after formatting, without scanning their contents again.
+                $marker          = "\x01" . count($opaque) . "\x01";
+                $opaque[$marker] = $token;
 
-                return $formatted . $matches[3];
+                return $marker;
             },
-            (string) $sql
+            $sql
         );
 
-        $keywords = [
-            'FROM', 'WHERE', 'ORDER BY', 'GROUP BY', 'HAVING', 'LIMIT', 'OFFSET',
-            'LEFT JOIN', 'RIGHT JOIN', 'INNER JOIN', 'OUTER JOIN', 'CROSS JOIN',
+        return $code === null ? $sql : strtr($this->formatCode($code, $indentLevel, $opaque), $opaque);
+    }
+
+    private function sqlTokenPattern(): string
+    {
+        $mysql       = $this->platform instanceof Mysql;
+        $postgres    = $this->platform instanceof Postgresql;
+        $lineComment = $mysql ? '(?:--(?=[\x00-\x20]|\z)|#)' : '--';
+
+        $opaque = [
+            '[\x01\x02]',
+            $lineComment . '[^\r\n]*(?:\r\n|\r|\n|\z)',
+            '(?<comment>/\*(?:(?&comment)|[^*/]++|/(?!\*)|\*(?!/))*+(?:\*/|\z))',
+            '\x60(?:\x60\x60|[^\x60])*+(?:\x60|\z)',
+            '\?\?|\?\||\?&|@\?',
         ];
 
-        foreach ($keywords as $keyword) {
-            $sql = preg_replace(
-                '/\s+' . preg_quote($keyword, '/') . '\s+/i',
-                "\n" . $indent . $keyword . ' ',
-                (string) $sql
-            );
+        if ($mysql || $this->platform === null) {
+            $opaque[] = <<<'REGEX'
+            '(?:''|\\(?:.|\z)|[^'\\])*+(?:'|\z)|"(?:""|\\(?:.|\z)|[^"\\])*+(?:"|\z)
+            REGEX;
+        } else {
+            if ($postgres) {
+                $opaque[] = <<<'REGEX'
+                (?<![\w$])[Ee]'(?:''|\\(?:.|\z)|[^'\\])*+(?:'|\z)
+                REGEX;
+            }
+
+            $opaque[] = <<<'REGEX'
+            '(?:''|[^'])*+(?:'|\z)|"(?:""|[^"])*+(?:"|\z)
+            REGEX;
         }
 
-        $sql = preg_replace_callback(
-            '/(\s+)(AND|OR)(\s+)(?![^()]*\))/i',
-            function ($matches) use ($subIndent) {
-                $operator = strtoupper($matches[2]);
+        if ($postgres || $this->platform === null) {
+            $opaque[] = '(?<![\w$\x80-\xff])(?<dollar>\$(?:[a-zA-Z_\x80-\xff][\w\x80-\xff]*)?\$).*?(?:\k<dollar>|\z)';
+        }
 
-                return "\n" . $subIndent . $operator . ' ';
-            },
-            (string) $sql
-        );
+        if (! $mysql && ! $postgres) {
+            $opaque[] = '\[(?:\]\]|[^\]])*+(?:\]|\z)';
+        }
 
-        $sql = preg_replace_callback(
-            '/((?:LEFT|RIGHT|INNER|OUTER|CROSS)?\s*JOIN\s+.*?\s+ON\s+.*?)(\n\s+AND\s+)/is',
-            fn($matches): string => $matches[1] . "\n" . $subIndent . 'AND ',
-            (string) $sql
-        );
+        return '~(?:' . implode('|', $opaque) . ')|(?<placeholder>(?<!:):[a-zA-Z_0-9]++|\?(?![0-9]))~s';
+    }
 
-        $sql = preg_replace_callback(
-            '/IN\s*\((.*?)\)/is',
-            function ($matches) {
-                $content = preg_replace('/\s+/', ' ', $matches[1]);
+    private function formatCode(string $sql, int $indentLevel, array $opaque): string
+    {
+        $sql = $this->normalizeWhitespace(trim($sql));
+        $sql = preg_replace('/\bIN\s*(?=\()/i', 'IN ', $sql) ?? $sql;
 
-                return 'IN (' . trim($content) . ')';
-            },
-            (string) $sql
-        );
+        $subqueries = [];
 
-        return $this->formatSubqueries($sql, $indentLevel);
+        $sql = $this->maskSubqueries($sql, $indentLevel, $opaque, $subqueries);
+
+        $pattern = '/[()]| (FROM|WHERE|ORDER BY|GROUP BY|HAVING|LIMIT|OFFSET|(?:LEFT|RIGHT|FULL)(?: OUTER)? JOIN|(?:INNER|OUTER|CROSS) JOIN|JOIN|AND|OR)(?= )/i';
+        preg_match_all($pattern, $sql, $matches, PREG_OFFSET_CAPTURE);
+
+        $depth     = 0;
+        $start     = 0;
+        $formatted = '';
+        $indent    = str_repeat('    ', $indentLevel);
+
+        foreach ($matches[0] as [$token, $offset]) {
+            if ($token === '(' || $token === ')') {
+                $depth += $token === '(' ? 1 : -1;
+
+                continue;
+            }
+
+            if ($depth !== 0) {
+                continue;
+            }
+
+            $keyword  = strtoupper(trim($token));
+            $fragment = substr($sql, $start, $offset - $start);
+
+            if ($start === 0 && $keyword === 'FROM') {
+                $fragment = $this->formatSelectList($fragment, $indent . '    ', $opaque, $subqueries);
+            }
+
+            $formatted .= $fragment . "\n" . $indent;
+            if ($keyword === 'AND' || $keyword === 'OR') {
+                $formatted .= '    ';
+            }
+
+            $formatted .= $keyword;
+            $start      = $offset + strlen($token);
+        }
+
+        return strtr($formatted . substr($sql, $start), $subqueries);
+    }
+
+    private function normalizeWhitespace(string $sql): string
+    {
+        return preg_replace_callback('/\s+/', static function (array $match) use ($sql): string {
+            [$space, $offset] = $match[0];
+
+            // PostgreSQL concatenates literals separated by whitespace containing a newline.
+            if (($sql[$offset - 1] ?? '') === "\x01"
+                && ($sql[$offset + strlen($space)] ?? '') === "\x01"
+                && strpbrk($space, "\r\n") !== false
+            ) {
+                return $space;
+            }
+
+            return ' ';
+        }, $sql, flags: PREG_OFFSET_CAPTURE) ?? $sql;
+    }
+
+    private function formatSelectList(string $sql, string $indent, array $opaque, array $subqueries): string
+    {
+        if (! preg_match('/^(SELECT) (.+)$/is', $sql, $match)) {
+            return $sql;
+        }
+
+        $columns = $this->splitColumnsSmart($match[2]);
+        $list    = strtr(strtr($match[2], $subqueries), $opaque);
+
+        if (count($columns) <= 2 && strlen($list) < self::MAX_SELECT_LENGTH_FOR_FORMATTING) {
+            return $sql;
+        }
+
+        return $match[1] . "\n" . $indent . implode(",\n" . $indent, $columns);
     }
 
     protected function splitColumnsSmart(string $selectPart): array
     {
-        $columns       = [];
-        $currentColumn = '';
-        $parenCount    = 0;
-        $inString      = false;
-        $stringChar    = '';
-        $selectPartLen = strlen($selectPart);
+        $columns = [];
+        $depth   = 0;
+        $start   = 0;
 
-        for ($i = 0; $i < $selectPartLen; $i++) {
-            $char     = $selectPart[$i];
-            $prevChar = $i === 0 ? '' : $selectPart[$i - 1];
+        preg_match_all('/[(),]/', $selectPart, $matches, PREG_OFFSET_CAPTURE);
 
-            $this->updateStringAndParenState($char, $prevChar, $inString, $stringChar, $parenCount);
-
-            if ($char === ',' && $parenCount === 0 && ! $inString) {
-                $columns[]     = trim($currentColumn);
-                $currentColumn = '';
-            } else {
-                $currentColumn .= $char;
+        foreach ($matches[0] as [$token, $offset]) {
+            if ($token === ',' && $depth === 0) {
+                $columns[] = trim(substr($selectPart, $start, $offset - $start));
+                $start     = $offset + 1;
+            } elseif ($token !== ',') {
+                $depth += $token === '(' ? 1 : -1;
             }
         }
 
-        if ($currentColumn !== '') {
-            $columns[] = trim($currentColumn);
-        }
+        $columns[] = trim(substr($selectPart, $start));
 
         return $columns;
     }
 
-    protected function updateStringAndParenState(
-        string $char,
-        string $prevChar,
-        bool &$inString,
-        string &$stringChar,
-        int &$parenCount
-    ): void {
-        if (($char === "'" || $char === '"') && $prevChar !== '\\') {
-            if (! $inString) {
-                $inString   = true;
-                $stringChar = $char;
-            } elseif ($char === $stringChar) {
-                $inString = false;
-            }
-        }
-
-        if (! $inString) {
-            if ($char === '(') {
-                $parenCount++;
-            } elseif ($char === ')') {
-                $parenCount--;
-            }
-        }
-    }
-
-    protected function formatSubqueries(string $sql, int $indentLevel): string
+    private function maskSubqueries(string $sql, int $indentLevel, array $opaque, array &$subqueries): string
     {
         $offset = 0;
-        while (($openPos = strpos($sql, '(SELECT', $offset)) !== false) {
-            $closePos = $this->findClosingBracket($sql, $openPos);
+        while (preg_match('/\(\s*(?:SELECT|WITH)\b/i', $sql, $match, PREG_OFFSET_CAPTURE, $offset)) {
+            $open  = $match[0][1];
+            $close = $this->findClosingBracket($sql, $open);
 
-            if ($closePos !== -1) {
-                $subquery  = substr($sql, $openPos + 1, $closePos - $openPos - 1);
-                $formatted = $this->formatSql($subquery, $indentLevel + 1);
-                $subIndent = str_repeat('    ', $indentLevel + 1);
-
-                $lines             = explode("\n", $formatted);
-                $indentedLines     = array_map(fn($line): string => $subIndent . $line, $lines);
-                $formattedSubquery = implode("\n", $indentedLines);
-                $replacement       = "(\n" . $formattedSubquery . "\n" . $subIndent . ')';
-
-                $sql = substr_replace($sql, $replacement, $openPos, $closePos - $openPos + 1);
-
-                $offset = $openPos + strlen($replacement);
-            } else {
-                $offset = $openPos + 1;
+            if ($close === -1) {
+                break;
             }
+
+            $subquery            = substr($sql, $open + 1, $close - $open - 2);
+            $indent              = str_repeat('    ', $indentLevel + 1);
+            $formatted           = $this->formatCode($subquery, $indentLevel + 2, $opaque);
+            $marker              = "\x02" . count($subqueries) . "\x02";
+            $subqueries[$marker] = "(\n" . $indent . '    ' . $formatted . "\n" . $indent . ')';
+            $sql                 = substr_replace($sql, $marker, $open, $close - $open);
+            $offset              = $open + strlen($marker);
         }
 
         return $sql;
@@ -270,21 +322,16 @@ class ExtendedProfiler extends Profiler
 
     protected function findClosingBracket(string $sql, int $openPos): int
     {
-        $parenCount = 1;
-        $closePos   = $openPos + 1;
-        $inString   = false;
-        $stringChar = '';
-        $sqlLen     = strlen($sql);
+        $depth  = 1;
+        $offset = $openPos + 1;
 
-        while ($parenCount > 0 && $closePos < $sqlLen) {
-            $char     = $sql[$closePos];
-            $prevChar = $closePos === 0 ? '' : $sql[$closePos - 1];
-
-            $this->updateStringAndParenState($char, $prevChar, $inString, $stringChar, $parenCount);
-
-            $closePos++;
+        while (($offset += strcspn($sql, '()', $offset)) < strlen($sql)) {
+            $depth += $sql[$offset++] === '(' ? 1 : -1;
+            if ($depth === 0) {
+                return $offset;
+            }
         }
 
-        return $parenCount === 0 ? $closePos - 1 : -1;
+        return -1;
     }
 }
