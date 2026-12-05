@@ -80,7 +80,9 @@ describe('AbstractTableCreator', function () {
 
     dataset('insert scenarios', [
         [['id' => 1], 0, true],
+        [['id' => 1], '0', true],
         [['id' => 1], 1, false],
+        [['id' => 1], '1', false],
     ]);
 
     it('constructs with adapter and sql', function () {
@@ -164,8 +166,8 @@ describe('AbstractTableCreator', function () {
             $insert->shouldReceive('columns')->with(['id', 'name'])->andReturnSelf();
             $insert->shouldReceive('values')->with([1, 'test'])->andReturnSelf();
 
-            $this->sql->shouldReceive('insert')->with('test_table')->andReturn($insert);
-            $this->sql->shouldReceive('execute')->with($insert);
+            $this->sql->shouldReceive('insert')->with('test_table')->once()->andReturn($insert);
+            $this->sql->shouldReceive('execute')->with($insert)->once();
         } else {
             $this->sql->shouldNotReceive('insert');
         }

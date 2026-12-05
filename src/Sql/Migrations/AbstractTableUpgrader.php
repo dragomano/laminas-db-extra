@@ -7,6 +7,8 @@ namespace Laminas\Db\Extra\Sql\Migrations;
 use InvalidArgumentException;
 use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\Driver\StatementInterface;
+use Laminas\Db\Adapter\Platform\PlatformInterface;
+use Laminas\Db\Adapter\Platform\Sqlite;
 use Laminas\Db\Extra\Sql\Columns\AutoIncrementInteger;
 use Laminas\Db\Extra\Sql\Columns\MediumInteger;
 use Laminas\Db\Extra\Sql\Columns\MediumText;
@@ -247,19 +249,25 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
 
     protected function addIndex(string $indexName, array $columns): void
     {
-        $columnList = implode(', ', $columns);
+        $platform   = $this->sql->getAdapter()->getPlatform();
+        $columnList = implode(', ', array_map(
+            fn(string $column): string => $this->quoteIndexIdentifier($platform, $column),
+            $columns
+        ));
 
         $this->createIndexIfNotExists($indexName, $columnList);
     }
 
     protected function addPrefixIndex(string $indexName, string $column, int $length): void
     {
-        $platformName = strtolower($this->sql->getAdapter()->getTitle());
+        $adapter      = $this->sql->getAdapter();
+        $platformName = strtolower($adapter->getTitle());
+        $quotedColumn = $this->quoteIndexIdentifier($adapter->getPlatform(), $column);
 
         $expr = match ($platformName) {
-            'postgresql' => "substring($column FROM 1 FOR $length)",
-            'sqlite'     => "substr($column, 1, $length)",
-            default      => "$column($length)",
+            'postgresql' => "substring($quotedColumn FROM 1 FOR $length)",
+            'sqlite'     => "substr($quotedColumn, 1, $length)",
+            default      => "$quotedColumn($length)",
         };
 
         $this->createIndexIfNotExists($indexName, $expr);
@@ -456,9 +464,9 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
     {
         $platform        = $this->sql->getAdapter()->getPlatform();
         $fullTableName   = $this->getFullTableName();
-        $quotedTable     = $platform->quoteIdentifier($fullTableName);
+        $quotedTable     = $this->quoteIndexIdentifier($platform, $fullTableName);
         $platformName    = strtolower($this->sql->getAdapter()->getTitle());
-        $quotedIndexName = $platform->quoteIdentifier($indexName);
+        $quotedIndexName = $this->quoteIndexIdentifier($platform, $indexName);
 
         if ($platformName === 'mysql') {
             $quotedIndexNameValue = $platform->quoteValue($indexName);
@@ -471,5 +479,15 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         } else {
             $this->query(/** @lang text */ "CREATE INDEX IF NOT EXISTS $quotedIndexName ON $quotedTable ($columnsExpr)");
         }
+    }
+
+    private function quoteIndexIdentifier(PlatformInterface $platform, string $identifier): string
+    {
+        // SQLite doubles embedded double quotes, which Laminas Db's SQLite platform replaces with apostrophes.
+        if ($platform instanceof Sqlite && str_contains($identifier, '"')) {
+            return '"' . str_replace('"', '""', $identifier) . '"';
+        }
+
+        return $platform->quoteIdentifier($identifier);
     }
 }

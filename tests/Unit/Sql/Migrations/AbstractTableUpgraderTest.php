@@ -120,10 +120,11 @@ describe('AbstractTableUpgrader', function () {
 
         $this->adapter
             ->shouldReceive('query')
-            ->with(/** @lang text */ 'CREATE INDEX "test_index" ON "smf_old_table" (col1, col2)', Adapter::QUERY_MODE_EXECUTE);
+            ->with(/** @lang text */ 'CREATE INDEX "test_index" ON "smf_old_table" ("group", "display name")', Adapter::QUERY_MODE_EXECUTE)
+            ->once();
 
         $upgrader = new ReflectionAccessor($this->upgrader);
-        $upgrader->callMethod('addIndex', ['test_index', ['col1', 'col2']]);
+        $upgrader->callMethod('addIndex', ['test_index', ['group', 'display name']]);
 
         expect(true)->toBeTrue();
     });
@@ -136,19 +137,14 @@ describe('AbstractTableUpgrader', function () {
         $resultMock->shouldReceive('toArray')->andReturn([]);
 
         $this->adapter->shouldReceive('query')
-            ->with(Mockery::on(function ($sql) {
-                return str_contains($sql, 'SHOW INDEX FROM') || str_contains($sql, 'CREATE INDEX');
-            }), Adapter::QUERY_MODE_EXECUTE)
-            ->andReturnUsing(function ($sql) use ($resultMock) {
-                if (str_contains($sql, 'SHOW INDEX FROM')) {
-                    return $resultMock;
-                }
-
-                return null;
-            });
+            ->with("SHOW INDEX FROM \"smf_old_table\" WHERE Key_name = 'test_index'", Adapter::QUERY_MODE_EXECUTE)
+            ->once()->andReturn($resultMock);
+        $this->adapter->shouldReceive('query')
+            ->with('CREATE INDEX "test_index" ON "smf_old_table" ("group"(10))', Adapter::QUERY_MODE_EXECUTE)
+            ->once();
 
         $upgrader = new ReflectionAccessor($this->upgrader);
-        $upgrader->callMethod('addPrefixIndex', ['test_index', 'col1', 10]);
+        $upgrader->callMethod('addPrefixIndex', ['test_index', 'group', 10]);
 
         expect(true)->toBeTrue();
     });
@@ -735,9 +731,8 @@ describe('AbstractTableUpgrader', function () {
         $sql->shouldReceive('getPrefix')->andReturn('smf_');
 
         $adapter->shouldReceive('query')
-            ->with(Mockery::on(function ($sql) {
-                return str_contains($sql, 'CREATE INDEX IF NOT EXISTS');
-            }), Adapter::QUERY_MODE_EXECUTE);
+            ->with('CREATE INDEX IF NOT EXISTS "test_index" ON "smf_old_table" (substring("group" FROM 1 FOR 10))', Adapter::QUERY_MODE_EXECUTE)
+            ->once();
 
         $upgrader = new class ($sql) extends AbstractTableUpgrader {
             protected string $tableName = 'old_table';
@@ -746,7 +741,7 @@ describe('AbstractTableUpgrader', function () {
         };
 
         $upgraderAccessor = new ReflectionAccessor($upgrader);
-        $upgraderAccessor->callMethod('addPrefixIndex', ['test_index', 'col1', 10]);
+        $upgraderAccessor->callMethod('addPrefixIndex', ['test_index', 'group', 10]);
 
         expect(true)->toBeTrue();
     });
@@ -762,9 +757,8 @@ describe('AbstractTableUpgrader', function () {
         $sql->shouldReceive('getPrefix')->andReturn('smf_');
 
         $adapter->shouldReceive('query')
-            ->with(Mockery::on(function ($sql) {
-                return str_contains($sql, 'CREATE INDEX IF NOT EXISTS');
-            }), Adapter::QUERY_MODE_EXECUTE);
+            ->with('CREATE INDEX IF NOT EXISTS "test_index" ON "smf_old_table" (substr("group", 1, 10))', Adapter::QUERY_MODE_EXECUTE)
+            ->once();
 
         $upgrader = new class ($sql) extends AbstractTableUpgrader {
             protected string $tableName = 'old_table';
@@ -773,9 +767,35 @@ describe('AbstractTableUpgrader', function () {
         };
 
         $upgraderAccessor = new ReflectionAccessor($upgrader);
-        $upgraderAccessor->callMethod('addPrefixIndex', ['test_index', 'col1', 10]);
+        $upgraderAccessor->callMethod('addPrefixIndex', ['test_index', 'group', 10]);
 
         expect(true)->toBeTrue();
+    });
+
+    it('creates SQLite indexes with SQL keywords and embedded quotes in identifiers', function () {
+        $adapter = new ExtendedAdapter(['driver' => 'Pdo_Sqlite', 'database' => ':memory:', 'prefix' => 'smf_']);
+
+        $pdo = $adapter->getDriver()->getConnection()->getResource();
+        $pdo->exec('CREATE TABLE "smf_order""items" ("group" INTEGER, "display""name" TEXT)');
+
+        $upgrader = new class (new ExtendedSql($adapter)) extends AbstractTableUpgrader {
+            protected string $tableName = 'order"items';
+
+            public function upgrade(): void
+            {
+                $this->addIndex('by"group', ['group', 'display"name']);
+                $this->addPrefixIndex('by"prefix', 'display"name', 3);
+            }
+        };
+
+        $upgrader->updateTable();
+        $upgrader->updateTable();
+
+        $columns     = $pdo->query("SELECT name FROM pragma_index_info('by\"group') ORDER BY seqno");
+        $prefixIndex = $pdo->query("SELECT sql FROM sqlite_master WHERE name = 'by\"prefix'");
+
+        expect($columns->fetchAll(PDO::FETCH_COLUMN))->toBe(['group', 'display"name'])
+            ->and($prefixIndex->fetchColumn())->toEndWith('ON "smf_order""items" (substr("display""name", 1, 3))');
     });
 
     it('drops column in sqlite preserving default expression as-is', function () {
