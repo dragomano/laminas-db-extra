@@ -8,6 +8,8 @@ use Laminas\Db\Adapter\Adapter;
 
 class ExtendedAdapter extends Adapter implements ExtendedAdapterInterface
 {
+    private ?string $version = null;
+
     public function __construct(protected array $config, bool $enableDefaultProfiler = false)
     {
         parent::__construct($this->config);
@@ -33,10 +35,21 @@ class ExtendedAdapter extends Adapter implements ExtendedAdapterInterface
 
     public function getVersion(): string
     {
-        $query  = $this->getTitle() === 'SQLite' ? 'SELECT sqlite_version() AS version' : 'SELECT VERSION() AS version';
-        $result = $this->query($query, self::QUERY_MODE_EXECUTE);
+        if ($this->version !== null) {
+            return $this->version;
+        }
 
-        return $result->current()['version'];
+        $query   = $this->getTitle() === 'SQLite' ? 'SELECT sqlite_version() AS version' : 'SELECT VERSION() AS version';
+        $row     = $this->query($query, self::QUERY_MODE_EXECUTE)->current();
+        $version = $row['version'] ?? null;
+
+        if (! is_string($version) || $version === '') {
+            return '';
+        }
+
+        $this->version = $version;
+
+        return $version;
     }
 
     public function getTitle(): string

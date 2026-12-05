@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\AdapterInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
+use Laminas\Db\Adapter\Driver\StatementInterface;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Result\ResultSetWrapper;
@@ -20,10 +21,11 @@ use Tests\ReflectionAccessor;
 describe('ExtendedInsert', function () {
     beforeEach(function () {
         $this->platform = mock(PlatformInterface::class);
+
         $this->adapter = mock(AdapterInterface::class);
         $this->adapter->shouldReceive('getPlatform')->andReturn($this->platform);
-        $this->result = mock(ResultInterface::class);
 
+        $this->result = mock(ResultInterface::class);
         $this->insert = new ExtendedInsert();
     });
 
@@ -68,7 +70,7 @@ describe('ExtendedInsert', function () {
             $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => "`$id`");
             $this->platform->shouldReceive('getIdentifierSeparator')->andReturn('.');
 
-            $statement = mock(Laminas\Db\Adapter\Driver\StatementInterface::class);
+            $statement = mock(StatementInterface::class);
             $statement->shouldReceive('execute')->once()->andReturn($this->result);
 
             $this->adapter->shouldReceive('createStatement')
@@ -274,6 +276,25 @@ describe('ExtendedInsert', function () {
 
             expect($insert->executeInsert($adapter))->toBe($this->result);
         });
+
+        it('skips the database version lookup when RETURNING is unused or unsupported', function ($platformName, $returning) {
+            $insert = (new ExtendedInsert('test_table', returning: $returning))->values(['name' => 'Alice']);
+
+            $this->platform->shouldReceive('getName')->andReturn($platformName);
+            $this->platform->shouldReceive('quoteIdentifier')->andReturnUsing(fn($id) => '"' . $id . '"');
+
+            $statement = mock(StatementInterface::class);
+            $statement->shouldReceive('execute')->once()->andReturn($this->result);
+
+            $adapter = mock(ExtendedAdapter::class);
+            $adapter->shouldReceive('getPlatform')->andReturn($this->platform);
+            $adapter->shouldNotReceive('getVersion');
+            $adapter->shouldReceive('createStatement')->once()
+                ->with('INSERT INTO "test_table" ("name") VALUES (?)', ['Alice'])
+                ->andReturn($statement);
+
+            expect($insert->executeInsert($adapter))->toBe($this->result);
+        })->with([['MySQL', null], ['MySQL', []], ['SQLServer', 'id']]);
 
         it('throws exception when table or columns are missing in executeInsert', function () {
             expect(fn() => (new ExtendedInsert())->executeInsert($this->adapter))

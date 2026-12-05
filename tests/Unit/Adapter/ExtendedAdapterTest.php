@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\Platform\Mysql;
 use Laminas\Db\Adapter\Platform\Postgresql;
 use Laminas\Db\Adapter\Platform\Sqlite;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Sql\ExtendedSql;
+use Laminas\Db\ResultSet\ResultSet;
 use Tests\ReflectionAccessor;
 
 describe('ExtendedAdapter', function () {
@@ -115,6 +117,34 @@ describe('ExtendedAdapter', function () {
 
         expect($adapter->getVersion())->toMatch('/\\d+\\.\\d+\\.\\d+/');
     });
+
+    it('queries the SQLite version only once per adapter', function () {
+        $adapter = new ExtendedAdapter([
+            'driver'   => 'Pdo_Sqlite',
+            'database' => ':memory:',
+        ], enableDefaultProfiler: true);
+
+        $version = $adapter->getVersion();
+        expect($version)->toMatch('/^\d+\.\d+\.\d+/')
+            ->and($adapter->getVersion())->toBe($version)
+            ->and(array_column($adapter->getProfiler()->getProfiles(), 'sql'))
+            ->toBe(['SELECT sqlite_version() AS version']);
+    });
+
+    it('retries the version lookup after an empty or invalid result', function ($row) {
+        $version = '11.8.6-MariaDB';
+
+        $result = mock(ResultSet::class);
+        $result->shouldReceive('current')->twice()->andReturn($row, new ArrayObject(['version' => $version]));
+
+        $adapter = mock(ExtendedAdapter::class, [['driver' => 'Pdo_Mysql']])->makePartial();
+        $adapter->shouldReceive('query')->with('SELECT VERSION() AS version', Adapter::QUERY_MODE_EXECUTE)
+            ->twice()->andReturn($result);
+
+        expect($adapter->getVersion())->toBe('')
+            ->and($adapter->getVersion())->toBe($version)
+            ->and($adapter->getVersion())->toBe($version);
+    })->with([[null], [false], [[]], [['version' => '']], [['version' => 42]]]);
 
     afterEach(function () {
         Mockery::close();

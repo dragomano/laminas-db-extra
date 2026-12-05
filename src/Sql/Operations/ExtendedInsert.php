@@ -226,17 +226,26 @@ class ExtendedInsert extends Insert
 
     protected function getReturning(AdapterInterface $adapter): string
     {
-        $platformName = $adapter->getPlatform()->getName();
-
-        if (in_array($platformName, ['PostgreSQL', 'SQLite'], true) || $this->isMariaDb($adapter)) {
-            if ($this->returning) {
-                $quoted = array_map($adapter->getPlatform()->quoteIdentifier(...), $this->returning);
-
-                return ' RETURNING ' . implode(', ', $quoted);
-            }
+        if (! $this->returning) {
+            return '';
         }
 
-        return '';
+        $platform = $adapter->getPlatform();
+
+        $supported = match ($platform->getName()) {
+            'PostgreSQL',
+            'SQLite' => true,
+            'MySQL'  => $this->isMariaDb($adapter),
+            default  => false,
+        };
+
+        if (! $supported) {
+            return '';
+        }
+
+        $quoted = array_map($platform->quoteIdentifier(...), $this->returning);
+
+        return ' RETURNING ' . implode(', ', $quoted);
     }
 
     protected function isMariaDb(AdapterInterface $adapter): bool
