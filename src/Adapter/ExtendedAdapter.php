@@ -8,9 +8,17 @@ use Laminas\Db\Adapter\Adapter;
 
 class ExtendedAdapter extends Adapter implements ExtendedAdapterInterface
 {
-    public function __construct(protected array $config)
+    public function __construct(protected array $config, bool $enableDefaultProfiler = false)
     {
         parent::__construct($this->config);
+
+        if ($enableDefaultProfiler && ! array_key_exists('profiler', $this->config)) {
+            $profiler = new ExtendedProfiler($this->getPlatform());
+
+            $this->setProfiler($profiler);
+
+            $this->config['profiler'] = $profiler;
+        }
     }
 
     public function getConfig(): array

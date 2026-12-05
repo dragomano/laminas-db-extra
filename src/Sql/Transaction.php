@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace Laminas\Db\Extra\Sql;
 
 use Laminas\Db\Adapter\Driver\ConnectionInterface;
+use Laminas\Db\Adapter\Driver\Pdo\Connection as PdoConnection;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
+use LogicException;
+use RuntimeException;
+use Throwable;
 
 readonly class Transaction implements TransactionInterface
 {
@@ -29,5 +33,45 @@ readonly class Transaction implements TransactionInterface
     public function commit(): ConnectionInterface
     {
         return $this->connection->commit();
+    }
+
+    public function transactional(callable $callback): mixed
+    {
+        if ($this->isActive()) {
+            throw new LogicException('A transaction is already active on this connection');
+        }
+
+        $this->begin();
+
+        try {
+            $result = $callback();
+
+            $this->commit();
+
+            return $result;
+        } catch (Throwable $error) {
+            try {
+                if ($this->isActive()) {
+                    $this->rollback();
+                }
+            } catch (Throwable $rollbackError) {
+                throw new RuntimeException('Transaction rollback failed: ' . $rollbackError->getMessage(), previous: $error);
+            }
+
+            throw $error;
+        }
+    }
+
+    private function isActive(): bool
+    {
+        if ($this->connection instanceof PdoConnection) {
+            return $this->connection->isConnected() && $this->connection->getResource()->inTransaction();
+        }
+
+        if (! method_exists($this->connection, 'inTransaction') || ! is_callable([$this->connection, 'inTransaction'])) {
+            throw new LogicException('The connection does not expose its transaction state');
+        }
+
+        return (bool) $this->connection->inTransaction();
     }
 }

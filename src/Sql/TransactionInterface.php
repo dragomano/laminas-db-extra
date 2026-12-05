@@ -13,4 +13,7 @@ interface TransactionInterface
     public function rollback(): ConnectionInterface;
 
     public function commit(): ConnectionInterface;
+
+    /** Run a callback in a new transaction and return its result. The callback leaves transaction control to this method. */
+    public function transactional(callable $callback): mixed;
 }
