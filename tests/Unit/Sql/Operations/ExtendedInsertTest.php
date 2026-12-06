@@ -214,6 +214,21 @@ describe('ExtendedInsert', function () {
             expect($result)->toBe($this->result);
         });
 
+        it('keeps a failed batch available for retry', function (bool $replace) {
+            $adapter = new ExtendedAdapter(['driver' => 'Pdo_Sqlite', 'database' => ':memory:']);
+            $sql     = new ExtendedSql($adapter);
+            $batch   = ($replace ? $sql->replace('items') : $sql->insert('items'))
+                ->batch([['id' => 1], ['id' => 2]]);
+
+            expect(fn() => $sql->execute($batch))->toThrow(PDOException::class)
+                ->and($batch->isBatch())->toBeTrue();
+
+            $adapter->query('CREATE TABLE items (id INTEGER PRIMARY KEY)', Adapter::QUERY_MODE_EXECUTE);
+
+            expect($sql->execute($batch)->getAffectedRows())->toBe(2)
+                ->and($batch->isBatch())->toBeFalse();
+        })->with(['INSERT' => [false], 'REPLACE' => [true]]);
+
         it('throws exception for invalid batch rows', function (array $batchData, string $expectedMessage) {
             $this->insert->into('test_table')->batch($batchData);
 

@@ -127,11 +127,7 @@ class ExtendedReplace extends ExtendedInsert
         $sql = $this->buildValuesStatement($platform, $columns, implode(',', $placeholders));
         $sql = $this->decorateStatement($platform, $sql, $columns) . $this->getReturning($adapter);
 
-        $result = $adapter->query($sql, $values);
-
-        $this->resetBatch();
-
-        return $this->wrapResultIfNeeded($result);
+        return $this->executeBatchQuery($adapter, $sql, $values);
     }
 
     private function validatePlatform(PlatformInterface $platform, string $operation = 'REPLACE'): void

@@ -108,7 +108,7 @@ class ExtendedInsert extends Insert
 
     public function executeBatch(AdapterInterface $adapter): ResultInterface
     {
-        if (empty($this->batchValues)) {
+        if ($this->batchValues === []) {
             return $this->executeEmptyBatch($adapter);
         }
 
@@ -127,16 +127,17 @@ class ExtendedInsert extends Insert
             $this->getReturning($adapter)
         );
 
-        $queryResult = $adapter->query($sql, $allValues);
-
-        $this->resetBatch();
-
-        return $this->wrapResultIfNeeded($queryResult);
+        return $this->executeBatchQuery($adapter, $sql, $allValues);
     }
 
     protected function executeEmptyBatch(AdapterInterface $adapter): ResultInterface
     {
-        $result = $adapter->query('SELECT 1 WHERE 0 = 1', []);
+        return $this->executeBatchQuery($adapter, 'SELECT 1 WHERE 0 = 1', []);
+    }
+
+    protected function executeBatchQuery(AdapterInterface $adapter, string $sql, array $values): ResultInterface
+    {
+        $result = $adapter->query($sql, $values);
 
         $this->resetBatch();
 
@@ -152,17 +153,14 @@ class ExtendedInsert extends Insert
             throw new InvalidArgumentException('Batch rows must be non-empty arrays');
         }
 
-        $columns      = array_keys($firstRow);
-        $columnCount  = count($columns);
-        $placeholders = [];
-        $allValues    = [];
+        $columns     = array_keys($firstRow);
+        $columnCount = count($columns);
+        $allValues   = [];
 
         foreach ($rows as $row) {
             if (! is_array($row) || count($row) !== $columnCount) {
                 throw new InvalidArgumentException('All batch rows must have the same columns');
             }
-
-            $placeholders[] = $this->buildPlaceholders($columnCount);
 
             foreach ($columns as $column) {
                 if (! array_key_exists($column, $row)) {
@@ -172,6 +170,8 @@ class ExtendedInsert extends Insert
                 $allValues[] = $row[$column];
             }
         }
+
+        $placeholders = array_fill(0, count($rows), $this->buildPlaceholders($columnCount));
 
         return [$columns, $placeholders, $allValues];
     }
