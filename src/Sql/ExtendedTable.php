@@ -23,6 +23,7 @@ class ExtendedTable extends CreateTable
         return $this;
     }
 
+    /** @param string|list<string> $column */
     public function addPrimaryKey(string|array $column): static
     {
         $pk = new PrimaryKey($column);
@@ -40,6 +41,7 @@ class ExtendedTable extends CreateTable
         return $this;
     }
 
+    /** @param string|list<string> $column */
     public function addUniqueKey(string|array $column, ?string $name = null): static
     {
         $uk = new UniqueKey($column);
@@ -53,6 +55,7 @@ class ExtendedTable extends CreateTable
         return $this;
     }
 
+    /** @param list<string> $columns */
     public function addIndex(string $name, array $columns): static
     {
         $index = new Index($columns, $name);
@@ -97,6 +100,7 @@ class ExtendedTable extends CreateTable
         }
     }
 
+    /** @return list<string> */
     public function getIndexSqlStatements(?PlatformInterface $adapterPlatform = null): array
     {
         $platform     = $adapterPlatform ?? new DefaultAdapterPlatform();

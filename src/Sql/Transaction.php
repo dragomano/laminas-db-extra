@@ -8,6 +8,7 @@ use Laminas\Db\Adapter\Driver\ConnectionInterface;
 use Laminas\Db\Adapter\Driver\Pdo\Connection as PdoConnection;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
 use LogicException;
+use PDO;
 use RuntimeException;
 use Throwable;
 
@@ -65,10 +66,13 @@ readonly class Transaction implements TransactionInterface
     private function isActive(): bool
     {
         if ($this->connection instanceof PdoConnection) {
-            return $this->connection->isConnected() && $this->connection->getResource()->inTransaction();
+            /** @var PDO|null $pdo */
+            $pdo = $this->connection->isConnected() ? $this->connection->getResource() : null;
+
+            return $pdo?->inTransaction() ?? false;
         }
 
-        if (! method_exists($this->connection, 'inTransaction') || ! is_callable([$this->connection, 'inTransaction'])) {
+        if (! is_callable([$this->connection, 'inTransaction']) || ! method_exists($this->connection, 'inTransaction')) {
             throw new LogicException('The connection does not expose its transaction state');
         }
 

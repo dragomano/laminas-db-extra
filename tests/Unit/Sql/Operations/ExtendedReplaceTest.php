@@ -7,6 +7,7 @@ use Laminas\Db\Adapter\AdapterInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Adapter\Platform\Postgresql;
+use Laminas\Db\Adapter\StatementContainer;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Result\ResultSetWrapper;
 use Laminas\Db\Extra\Sql\ExtendedSql;
@@ -456,6 +457,16 @@ describe('ExtendedReplace', function () {
         $replace->batch([]);
         expect($sql->buildSqlString($replace))->toBe('SELECT 1 WHERE 0 = 1')
             ->and($sql->prepareStatementForSqlObject($replace)->execute()->current())->toBeFalse();
+    });
+
+    it('rejects a prepared statement that does not expose its SQL', function () {
+        $adapter   = new Adapter(['driver' => 'Pdo_Sqlite', 'database' => ':memory:']);
+        $replace   = (new ExtendedReplace('items'))->values(['id' => 1]);
+        $statement = mock(StatementContainer::class)->makePartial();
+        $statement->shouldReceive('getSql')->andReturnNull();
+
+        expect(fn() => $replace->prepareStatement($adapter, $statement))
+            ->toThrow(InvalidArgumentException::class, 'Prepared REPLACE statement has no SQL');
     });
 
     describe('ExtendedInsert methods integration', function () {

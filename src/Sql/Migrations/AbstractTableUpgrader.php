@@ -41,6 +41,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $this->upgrade();
     }
 
+    /** @param array<string, mixed> $params */
     protected function defineColumn(string $columnName, array $params = []): ColumnInterface
     {
         $type     = strtolower($params['type'] ?? 'varchar');
@@ -101,12 +102,13 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
                 '/\b(INTEGER|SMALLINT|BIGINT|INT)\(\d+\)/i',
                 '$1',
                 $sqlString
-            );
+            ) ?? $sqlString;
         }
 
         $this->query($sqlString);
     }
 
+    /** @param array<string, mixed> $params */
     protected function alterColumn(
         string $action,
         string $columnName,
@@ -138,6 +140,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $this->executeSql($alter);
     }
 
+    /** @param array<string, mixed> $params */
     private function changeColumnDefinition(AlterTable $alter, string $oldName, string $newName, array $params): void
     {
         if ($params === []) {
@@ -184,9 +187,10 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
             "ALTER COLUMN $name $nullable",
         ];
 
-        if ($column->getDefault() !== null) {
-            $default   = $platform->quoteValue($column->getDefault());
-            $changes[] = "ALTER COLUMN $name SET DEFAULT $default";
+        $default = $column->getDefault();
+        if ($default !== null) {
+            $quotedDefault = $platform->quoteValue((string) $default);
+            $changes[]     = "ALTER COLUMN $name SET DEFAULT $quotedDefault";
         }
 
         $sql = "ALTER TABLE $table " . implode(', ', $changes);
@@ -226,11 +230,13 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $this->query($sql);
     }
 
+    /** @param array<string, mixed> $params */
     protected function addColumn(string $columnName, array $params = []): void
     {
         $this->alterColumn('add', $columnName, $params);
     }
 
+    /** @param array<string, mixed> $params */
     protected function changeColumn(string $oldName, string $newName, array $params = []): void
     {
         $this->alterColumn('change', $oldName, $params, $newName);
@@ -247,6 +253,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $this->alterColumn('drop', $column);
     }
 
+    /** @param list<string> $columns */
     protected function addIndex(string $indexName, array $columns): void
     {
         $platform   = $this->sql->getAdapter()->getPlatform();
@@ -294,7 +301,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $quotedTable   = $platform->quoteIdentifier($fullTableName);
         $columns       = $this->query("PRAGMA table_info($quotedTable)");
 
-        if ($columns === null) {
+        if (! is_iterable($columns)) {
             return;
         }
 
@@ -397,7 +404,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         $quotedTableName = $platform->quoteValue($tableName);
         $result          = $this->query(/** @lang text */ "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = $quotedTableName");
 
-        if ($result === null) {
+        if (! is_iterable($result)) {
             return false;
         }
 
@@ -410,13 +417,14 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         return false;
     }
 
+    /** @return list<string> */
     protected function getSqlitePreservedIndexes(string $tableName, string $droppedColumn): array
     {
         $platform        = $this->sql->getAdapter()->getPlatform();
         $quotedTableName = $platform->quoteValue($tableName);
         $indexes         = $this->query(/** @lang text */ "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = $quotedTableName AND sql IS NOT NULL");
 
-        if ($indexes === null) {
+        if (! is_iterable($indexes)) {
             return [];
         }
 
@@ -425,7 +433,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
             $quotedIndexName = $platform->quoteIdentifier($index['name']);
             $indexColumns    = $this->query("PRAGMA index_info($quotedIndexName)");
 
-            if ($indexColumns === null) {
+            if (! is_iterable($indexColumns)) {
                 continue;
             }
 
@@ -455,6 +463,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         return $preserved;
     }
 
+    /** @return ResultSet|StatementInterface|iterable<array-key, mixed>|null */
     protected function query(string $sql): ResultSet|StatementInterface|iterable|null
     {
         return $this->sql->getAdapter()->query($sql, Adapter::QUERY_MODE_EXECUTE);
@@ -471,6 +480,7 @@ abstract class AbstractTableUpgrader implements TableUpgraderInterface
         if ($platformName === 'mysql') {
             $quotedIndexNameValue = $platform->quoteValue($indexName);
 
+            /** @var ResultSet $result */
             $result = $this->query("SHOW INDEX FROM $quotedTable WHERE Key_name = $quotedIndexNameValue");
 
             if (empty($result->toArray())) {

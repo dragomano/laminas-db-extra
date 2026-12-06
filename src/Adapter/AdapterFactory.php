@@ -8,6 +8,7 @@ use Laminas\Db\Adapter\Platform\PlatformInterface;
 
 class AdapterFactory
 {
+    /** @param array<string, mixed> $config */
     public static function create(array $config = []): ExtendedAdapterInterface
     {
         $baseConfig = [

@@ -4,20 +4,28 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Sql\Operations;
 
+use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\AdapterInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Adapter\ParameterContainer;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Adapter\Platform\Sqlite;
 use Laminas\Db\Adapter\StatementContainerInterface;
+use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
+use Laminas\Db\ResultSet\ResultSet;
 use Laminas\Db\Sql\Exception\InvalidArgumentException;
 use RuntimeException;
 
 class ExtendedReplace extends ExtendedInsert
 {
+    /** @var list<string> */
     protected array $conflictKeys = [];
 
-    /** PostgreSQL requires the columns of a unique or primary key. */
+    /**
+     * PostgreSQL requires the columns of a unique or primary key.
+     *
+     * @param list<string> $keys
+     */
     public function setConflictKeys(array $keys): static
     {
         $this->conflictKeys = $keys;
@@ -77,7 +85,8 @@ class ExtendedReplace extends ExtendedInsert
 
             parent::prepareStatement($adapter, $statementContainer);
 
-            $sql = $statementContainer->getSql();
+            $sql = $statementContainer->getSql()
+                ?? throw new InvalidArgumentException('Prepared REPLACE statement has no SQL');
         } else {
             [$columns, $placeholders, $values] = $this->getBatchQueryData();
 
@@ -91,6 +100,7 @@ class ExtendedReplace extends ExtendedInsert
         return $statementContainer;
     }
 
+    /** @param Adapter|ExtendedAdapterInterface $adapter */
     public function executeReplace(AdapterInterface $adapter): ResultInterface
     {
         $platform = $adapter->getPlatform();
@@ -109,9 +119,13 @@ class ExtendedReplace extends ExtendedInsert
         $sql     = $this->buildValuesStatement($platform, $columns, $this->buildPlaceholders(count($columns)));
         $sql     = $this->decorateStatement($platform, $sql, $columns) . $this->getReturning($adapter);
 
-        return $this->wrapResultIfNeeded($adapter->query($sql, $this->getValues()));
+        /** @var ResultInterface|ResultSet $result Bound parameters trigger immediate execution. */
+        $result = $adapter->query($sql, $this->getValues());
+
+        return $this->wrapResultIfNeeded($result);
     }
 
+    /** @param Adapter|ExtendedAdapterInterface $adapter */
     public function executeBatchReplace(AdapterInterface $adapter): ResultInterface
     {
         if ($this->batchValues === []) {
@@ -142,6 +156,7 @@ class ExtendedReplace extends ExtendedInsert
         }
     }
 
+    /** @param list<array-key> $columns */
     private function buildValuesStatement(PlatformInterface $platform, array $columns, string $values): string
     {
         if ($columns === []) {
@@ -154,6 +169,7 @@ class ExtendedReplace extends ExtendedInsert
         return "INSERT INTO $table ($list) VALUES $values";
     }
 
+    /** @param list<array-key> $columns */
     private function decorateStatement(PlatformInterface $platform, string $sql, array $columns): string
     {
         if ($platform->getName() !== 'PostgreSQL') {

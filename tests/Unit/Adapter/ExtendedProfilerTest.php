@@ -74,6 +74,17 @@ describe('ExtendedProfiler', function () {
         expect(fn() => $profiler->profilerStart(123))->toThrow(InvalidArgumentException::class);
     });
 
+    it('records empty SQL for a statement that has no SQL yet', function (?PlatformInterface $platform) {
+        $statement = mock(StatementContainerInterface::class);
+        $statement->shouldReceive('getSql')->andReturn(null);
+        $statement->shouldReceive('getParameterContainer')->andReturn(null);
+
+        $profiler = new ExtendedProfiler($platform);
+        $profiler->profilerStart($statement);
+
+        expect($profiler->getProfiles()[0]['sql'])->toBe('');
+    })->with(['with platform' => [new Sqlite()], 'without platform' => [null]]);
+
     it('handles null parameter values in statement', function () {
         $platform = mock(PlatformInterface::class);
         $platform->shouldReceive('quoteTrustedValue')->andReturn("'test'");

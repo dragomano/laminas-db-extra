@@ -7,6 +7,7 @@ namespace Laminas\Db\Extra\Result;
 use Exception;
 use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
+use Laminas\Db\ResultSet\ResultSet;
 use PDOStatement;
 
 readonly class ExtendedResult implements ExtendedResultInterface
@@ -28,9 +29,12 @@ readonly class ExtendedResult implements ExtendedResultInterface
             }
         }
 
-        return $this->result->getGeneratedValue($name);
+        return $this->result instanceof ResultSetWrapper
+            ? $this->result->getGeneratedValue($name)
+            : $this->result->getGeneratedValue();
     }
 
+    /** @return list<mixed> */
     public function getGeneratedValues(string $name = 'id'): array
     {
         $values = [];
@@ -50,7 +54,7 @@ readonly class ExtendedResult implements ExtendedResultInterface
             return $values;
         }
 
-        $singleValue = $this->result->getGeneratedValue($name);
+        $singleValue = $this->result->getGeneratedValue();
         if (in_array($singleValue, [null, '', 0, '0'], true)) {
             return [];
         }
@@ -84,6 +88,7 @@ readonly class ExtendedResult implements ExtendedResultInterface
             $limit    = $expectedCount;
 
             if ($isSqlite) {
+                /** @var ResultSet $result */
                 $result = $this->adapter->query(
                     /** @lang text */
                     "SELECT $quotedName FROM $quotedTable WHERE $quotedName <= ? ORDER BY $quotedName DESC LIMIT $limit",
@@ -93,6 +98,7 @@ readonly class ExtendedResult implements ExtendedResultInterface
                 return array_reverse(array_column($result->toArray(), $name));
             }
 
+            /** @var ResultSet $result */
             $result = $this->adapter->query(
                 /** @lang text */
                 "SELECT $quotedName FROM $quotedTable WHERE $quotedName >= ? ORDER BY $quotedName ASC LIMIT $limit",
@@ -145,9 +151,16 @@ readonly class ExtendedResult implements ExtendedResultInterface
         return $this->result->getResource();
     }
 
+    /** @return ResultSet|null */
     public function buffer()
     {
-        return $this->result->buffer();
+        if ($this->result instanceof ResultSetWrapper) {
+            return $this->result->buffer();
+        }
+
+        $this->result->buffer();
+
+        return null;
     }
 
     public function isBuffered(): ?bool
@@ -166,7 +179,11 @@ readonly class ExtendedResult implements ExtendedResultInterface
     }
 
     /**
-     * @return array{schema: ?string, table: string, tupleCount: int}|null
+     * @return array{
+     *     schema: ?string,
+     *     table: string,
+     *     tupleCount: int,
+     * }|null
      */
     private function extractQueryInfo(): ?array
     {

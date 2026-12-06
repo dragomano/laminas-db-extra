@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\Driver\ConnectionInterface;
+use Laminas\Db\Adapter\Driver\Pdo\Pdo as PdoDriver;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
@@ -603,14 +604,43 @@ describe('AbstractTableUpgrader', function () {
             CREATE TABLE app_posts (id INTEGER PRIMARY KEY, value TEXT);
             INSERT INTO app_posts VALUES (1, NULL);
             SQL);
+
             expect(fn() => ($this->change)('value', 'rating', ['type' => 'int']))->toThrow(PDOException::class)
                 ->and($this->pdo->query('SELECT value FROM app_posts')->fetchColumn())->toBeNull()
                 ->and($this->pdo->query('PRAGMA legacy_alter_table')->fetchColumn())->toBe(1);
 
             $this->pdo->beginTransaction();
+
             expect(fn() => ($this->change)('value', 'value', ['type' => 'int']))
                 ->toThrow(RuntimeException::class, 'outside an existing transaction');
             $this->pdo->rollBack();
+        });
+
+        it('rolls back when a schema query fails in PDO silent mode', function () {
+            $pdo = new class ('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT]) extends PDO {
+                public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+                {
+                    if (str_starts_with($query, 'SELECT name, hidden FROM pragma_table_xinfo(')) {
+                        $query = 'SELECT value FROM missing_table';
+                    }
+
+                    return parent::query($query, $fetchMode, ...$fetchModeArgs);
+                }
+            };
+
+            $pdo->exec(<<<'SQL'
+            PRAGMA legacy_alter_table = ON;
+            CREATE TABLE app_posts (id INTEGER PRIMARY KEY, value TEXT);
+            INSERT INTO app_posts VALUES (1, 'original');
+            SQL);
+
+            $adapter = new ExtendedAdapter(['driver' => new PdoDriver($pdo)]);
+            $changer = new SqliteColumnChanger($adapter);
+
+            expect(fn() => $changer->change('app_posts', 'value', new Integer('rating')))
+                ->toThrow(RuntimeException::class, 'SQLite query failed: no such table: missing_table')
+                ->and($pdo->query('SELECT value FROM app_posts')->fetchColumn())->toBe('original')
+                ->and($pdo->query('PRAGMA legacy_alter_table')->fetchColumn())->toBe(1);
         });
 
         it('rejects a definition that would break an existing foreign key', function () {
@@ -633,6 +663,7 @@ describe('AbstractTableUpgrader', function () {
             $this->pdo->exec("INSERT INTO app_posts VALUES (1, 'content')");
 
             ($this->change)('value', 'value', ['type' => 'text', 'default' => 'new default']);
+
             $this->pdo->exec('INSERT INTO app_posts (id) VALUES (2)');
             expect($this->pdo->query('SELECT value FROM app_posts ORDER BY id')->fetchAll(PDO::FETCH_COLUMN))
                 ->toBe(['content', 'new default']);
@@ -640,6 +671,7 @@ describe('AbstractTableUpgrader', function () {
 
         it('rejects missing tables, unknown columns and implicit primary key migrations', function () {
             $this->pdo->exec('CREATE TABLE app_posts (value INTEGER)');
+
             $changer = new SqliteColumnChanger($this->sqlite);
 
             expect(fn() => $changer->change('missing', 'value', new Integer('value')))

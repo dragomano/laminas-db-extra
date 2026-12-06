@@ -11,6 +11,14 @@ use Laminas\Db\Adapter\Profiler\Profiler;
 use Laminas\Db\Adapter\StatementContainerInterface;
 use Laminas\Db\Sql\Exception\InvalidArgumentException;
 
+/**
+ * @phpstan-type BacktraceFrame array{
+ *     file?: string,
+ *     line?: int,
+ *     function?: string,
+ *     class?: string,
+ * }
+ */
 class ExtendedProfiler extends Profiler
 {
     private const MAX_SELECT_LENGTH_FOR_FORMATTING = 100;
@@ -32,7 +40,7 @@ class ExtendedProfiler extends Profiler
             if ($this->platform !== null) {
                 $profileInformation['sql'] = $this->getRealSqlFromStatement($target);
             } else {
-                $profileInformation['sql'] = $target->getSql();
+                $profileInformation['sql'] = $target->getSql() ?? '';
             }
 
             $parameters = $target->getParameterContainer();
@@ -51,6 +59,14 @@ class ExtendedProfiler extends Profiler
         return $this;
     }
 
+    /**
+     * @return array{
+     *     file: string,
+     *     line: int,
+     *     function: string,
+     *     full_trace: list<BacktraceFrame>,
+     * }|null
+     */
     protected function captureBacktrace(): ?array
     {
         $backtrace     = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 20);
@@ -68,7 +84,7 @@ class ExtendedProfiler extends Profiler
             return [
                 'file'       => $relevantFrame['file'] ?? 'unknown',
                 'line'       => $relevantFrame['line'] ?? 0,
-                'function'   => $relevantFrame['function'] ?? 'unknown',
+                'function'   => $relevantFrame['function'],
                 'full_trace' => array_slice($backtrace, 0, 5),
             ];
         }
@@ -76,6 +92,7 @@ class ExtendedProfiler extends Profiler
         return null;
     }
 
+    /** @param BacktraceFrame $frame */
     protected function isFrameIgnored(array $frame): bool
     {
         $file        = str_replace('\\', '/', $frame['file'] ?? '');
@@ -91,6 +108,7 @@ class ExtendedProfiler extends Profiler
             || (! $fromPackage && (str_starts_with($class, 'Laminas\\') || str_contains('/' . strtolower($file), '/vendor/')));
     }
 
+    /** @param BacktraceFrame $frame */
     protected function isFrameRelevant(array $frame): bool
     {
         return isset($frame['file'])
@@ -103,7 +121,7 @@ class ExtendedProfiler extends Profiler
     {
         $parameters = $statement->getParameterContainer()?->getNamedArray() ?? [];
 
-        return $this->renderSql($statement->getSql(), 0, $parameters);
+        return $this->renderSql($statement->getSql() ?? '', 0, $parameters);
     }
 
     protected function formatSql(string $sql, int $indentLevel = 0): string
@@ -111,16 +129,18 @@ class ExtendedProfiler extends Profiler
         return $this->renderSql($sql, $indentLevel, []);
     }
 
+    /** @param array<array-key, mixed> $parameters */
     private function renderSql(string $sql, int $indentLevel, array $parameters): string
     {
         $opaque     = [];
         $position   = 0;
+        $platform   = $this->platform;
         $positional = array_filter($parameters, is_int(...), ARRAY_FILTER_USE_KEY);
         $positional = $positional === [] ? array_values($parameters) : $positional;
 
         $code = preg_replace_callback(
             $this->sqlTokenPattern(),
-            function (array $match) use ($parameters, $positional, &$position, &$opaque): string {
+            static function (array $match) use ($parameters, $positional, $platform, &$position, &$opaque): string {
                 $token = $match[0];
 
                 if (isset($match['placeholder'])) {
@@ -134,12 +154,12 @@ class ExtendedProfiler extends Profiler
                         $key = $token;
                     }
 
-                    if (! array_key_exists($key, $bindings)) {
+                    if ($platform === null || ! array_key_exists($key, $bindings)) {
                         return $token;
                     }
 
                     $value = $bindings[$key];
-                    $token = $value === null ? 'NULL' : $this->platform->quoteTrustedValue($value);
+                    $token = $value === null ? 'NULL' : $platform->quoteTrustedValue($value);
                 }
 
                 // Restore quoted values only after formatting, without scanning their contents again.
@@ -195,6 +215,7 @@ class ExtendedProfiler extends Profiler
         return '~(?:' . implode('|', $opaque) . ')|(?<placeholder>(?<!:):[a-zA-Z_0-9]++|\?(?![0-9]))~s';
     }
 
+    /** @param array<string, string> $opaque */
     private function formatCode(string $sql, int $indentLevel, array $opaque): string
     {
         $sql = $this->normalizeWhitespace(trim($sql));
@@ -259,6 +280,10 @@ class ExtendedProfiler extends Profiler
         }, $sql, flags: PREG_OFFSET_CAPTURE) ?? $sql;
     }
 
+    /**
+     * @param array<string, string> $opaque
+     * @param array<string, string> $subqueries
+     */
     private function formatSelectList(string $sql, string $indent, array $opaque, array $subqueries): string
     {
         if (! preg_match('/^(SELECT) (.+)$/is', $sql, $match)) {
@@ -275,6 +300,7 @@ class ExtendedProfiler extends Profiler
         return $match[1] . "\n" . $indent . implode(",\n" . $indent, $columns);
     }
 
+    /** @return list<string> */
     protected function splitColumnsSmart(string $selectPart): array
     {
         $columns = [];
@@ -297,6 +323,10 @@ class ExtendedProfiler extends Profiler
         return $columns;
     }
 
+    /**
+     * @param array<string, string> $opaque
+     * @param array<string, string> $subqueries
+     */
     private function maskSubqueries(string $sql, int $indentLevel, array $opaque, array &$subqueries): string
     {
         $offset = 0;

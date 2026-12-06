@@ -26,26 +26,21 @@ abstract class AbstractTableCreator implements TableCreatorInterface
             return;
         }
 
-        $this->table = new ExtendedTable($this->getFullTableName());
+        $table = $this->createTableDefinition();
 
-        $this->defineColumns($this->table);
-        $this->executeSql($this->table);
+        $this->executeSql($table);
 
         $adapter = $this->sql->getAdapter();
-        foreach ($this->table->getIndexSqlStatements($adapter->getPlatform()) as $indexSql) {
+        foreach ($table->getIndexSqlStatements($adapter->getPlatform()) as $indexSql) {
             $adapter->query($indexSql, Adapter::QUERY_MODE_EXECUTE);
         }
     }
 
     public function getSql(): string
     {
-        if ($this->table === null) {
-            $this->table = new ExtendedTable($this->getFullTableName());
-            $this->defineColumns($this->table);
-        }
-
-        $sql             = $this->sql->buildSqlString($this->table);
-        $indexStatements = $this->table->getIndexSqlStatements($this->sql->getAdapter()->getPlatform());
+        $table           = $this->table ?? $this->createTableDefinition();
+        $sql             = $this->sql->buildSqlString($table);
+        $indexStatements = $table->getIndexSqlStatements($this->sql->getAdapter()->getPlatform());
 
         if ($indexStatements === []) {
             return $sql;
@@ -78,6 +73,7 @@ abstract class AbstractTableCreator implements TableCreatorInterface
 
     abstract protected function defineColumns(ExtendedTable $table): void;
 
+    /** @return array<array-key, array<array-key, mixed>> */
     abstract protected function getDefaultData(): array;
 
     protected function getFullTableName(): string
@@ -92,6 +88,11 @@ abstract class AbstractTableCreator implements TableCreatorInterface
         $this->sql->getAdapter()->query($sqlString, Adapter::QUERY_MODE_EXECUTE);
     }
 
+    /**
+     * @param array<array-key, mixed> $where
+     * @param array<array-key, string> $columns
+     * @param array<array-key, mixed> $values
+     */
     protected function insertDefaultIfNotExists(array $where, array $columns, array $values): void
     {
         if ($values === []) {
@@ -133,6 +134,22 @@ abstract class AbstractTableCreator implements TableCreatorInterface
         }
     }
 
+    private function createTableDefinition(): ExtendedTable
+    {
+        $table = new ExtendedTable($this->getFullTableName());
+
+        $this->table = $table;
+
+        $this->defineColumns($table);
+
+        return $table;
+    }
+
+    /**
+     * @param array<array-key, string> $columns
+     * @param array<array-key, mixed> $values
+     * @return list<array<array-key, mixed>>|null
+     */
     private function prepareDefaultBatch(ExtendedInsert $insert, array $columns, array $values): ?array
     {
         $batch = [];

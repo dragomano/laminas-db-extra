@@ -36,8 +36,10 @@ abstract class AbstractInstaller implements InstallerInterface
         return true;
     }
 
+    /** @return list<class-string> */
     abstract protected function getCreators(): array;
 
+    /** @return list<class-string> */
     abstract protected function getUpgraders(): array;
 
     protected function processTables(string $mode): void

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Adapter;
 
+use Iterator;
 use Laminas\Db\Adapter\Adapter;
 
 class ExtendedAdapter extends Adapter implements ExtendedAdapterInterface
 {
     private ?string $version = null;
 
+    /** @param array<string, mixed> $config */
     public function __construct(protected array $config, bool $enableDefaultProfiler = false)
     {
         parent::__construct($this->config);
@@ -23,6 +25,7 @@ class ExtendedAdapter extends Adapter implements ExtendedAdapterInterface
         }
     }
 
+    /** @return array<string, mixed> */
     public function getConfig(): array
     {
         return $this->config;
@@ -40,7 +43,8 @@ class ExtendedAdapter extends Adapter implements ExtendedAdapterInterface
         }
 
         $query   = $this->getTitle() === 'SQLite' ? 'SELECT sqlite_version() AS version' : 'SELECT VERSION() AS version';
-        $row     = $this->query($query, self::QUERY_MODE_EXECUTE)->current();
+        $result  = $this->query($query, self::QUERY_MODE_EXECUTE);
+        $row     = $result instanceof Iterator ? $result->current() : null;
         $version = $row['version'] ?? null;
 
         if (! is_string($version) || $version === '') {

@@ -1,0 +1,16 @@
+<?php
+
+namespace Laminas\Db\Sql\Ddl\Constraint;
+
+interface ConstraintInterface {}
+
+namespace Laminas\Db\Sql\Ddl;
+
+use Laminas\Db\Sql\Ddl\Constraint\ConstraintInterface;
+
+class CreateTable
+{
+    // addConstraint() stores the constraint objects passed to it.
+    /** @var list<ConstraintInterface> */
+    protected $constraints = [];
+}

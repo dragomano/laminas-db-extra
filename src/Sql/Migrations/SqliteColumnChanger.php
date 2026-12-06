@@ -8,6 +8,7 @@ use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
 use Laminas\Db\Extra\Sql\Columns\AutoIncrementInteger;
 use Laminas\Db\Sql\Ddl\Column\ColumnInterface;
 use PDO;
+use PDOStatement;
 use RuntimeException;
 use Throwable;
 
@@ -28,8 +29,8 @@ final readonly class SqliteColumnChanger
             throw new RuntimeException('SQLite column changes must start outside an existing transaction');
         }
 
-        $foreignKeys = (bool) $pdo->query('PRAGMA foreign_keys')->fetchColumn();
-        $legacyAlter = (bool) $pdo->query('PRAGMA legacy_alter_table')->fetchColumn();
+        $foreignKeys = (bool) $this->query('PRAGMA foreign_keys')->fetchColumn();
+        $legacyAlter = (bool) $this->query('PRAGMA legacy_alter_table')->fetchColumn();
 
         $pdo->exec('PRAGMA foreign_keys = OFF');
         $pdo->exec('PRAGMA legacy_alter_table = OFF');
@@ -43,7 +44,7 @@ final readonly class SqliteColumnChanger
 
             $this->rebuild($table, $column);
 
-            if ($foreignKeys && $pdo->query('PRAGMA foreign_key_check')->fetch() !== false) {
+            if ($foreignKeys && $this->query('PRAGMA foreign_key_check')->fetch() !== false) {
                 throw new RuntimeException('SQLite column change would violate foreign key constraints');
             }
 
@@ -74,7 +75,7 @@ final readonly class SqliteColumnChanger
         $pdo     = $this->connection;
         $literal = $pdo->quote($table);
 
-        $schema = $pdo->query(
+        $schema = $this->query(
             "SELECT type, sql FROM sqlite_schema WHERE tbl_name = $literal AND sql IS NOT NULL ORDER BY type"
         )->fetchAll(PDO::FETCH_GROUP | PDO::FETCH_COLUMN);
 
@@ -84,7 +85,7 @@ final readonly class SqliteColumnChanger
         $temp        = $this->quoteIdentifier($tempName);
         $name        = $this->quoteIdentifier($table);
 
-        $tableColumns    = $pdo->query("SELECT name, hidden FROM pragma_table_xinfo($literal)")->fetchAll(PDO::FETCH_ASSOC);
+        $tableColumns    = $this->query("SELECT name, hidden FROM pragma_table_xinfo($literal)")->fetchAll(PDO::FETCH_ASSOC);
         $writableColumns = array_filter($tableColumns, static fn(array $column): bool => (int) $column['hidden'] === 0);
         $names           = array_column($writableColumns, 'name');
 
@@ -99,8 +100,8 @@ final readonly class SqliteColumnChanger
 
         $columns = implode(', ', array_map($this->quoteIdentifier(...), $names));
 
-        $sequence = $pdo->query("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_sequence'")->fetchColumn()
-            ? $pdo->query("SELECT seq FROM sqlite_sequence WHERE name = $literal")->fetchColumn()
+        $sequence = $this->query("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_sequence'")->fetchColumn()
+            ? $this->query("SELECT seq FROM sqlite_sequence WHERE name = $literal")->fetchColumn()
             : false;
 
         $pdo->exec('CREATE TABLE ' . $temp . $replacement);
@@ -122,6 +123,16 @@ final readonly class SqliteColumnChanger
         }
     }
 
+    private function query(string $sql): PDOStatement
+    {
+        $statement = $this->connection->query($sql);
+        if ($statement === false) {
+            throw new RuntimeException('SQLite query failed: ' . ($this->connection->errorInfo()[2] ?? 'unknown error'));
+        }
+
+        return $statement;
+    }
+
     private function replaceDefinition(string $schema, ColumnInterface $column): string
     {
         // sqlite_schema stores ordinary tables as CREATE TABLE followed by the name and definition.
@@ -141,9 +152,8 @@ final readonly class SqliteColumnChanger
         foreach ($delimiters as [, $end]) {
             $definition = substr($definitions, $start, $end - $start);
             $tokens     = $this->tokens($definition);
-            $name       = $this->unquoteIdentifier($tokens[0][0]);
 
-            if (strcasecmp($name, $column->getName()) === 0) {
+            if ($tokens !== [] && strcasecmp($this->unquoteIdentifier($tokens[0][0]), $column->getName()) === 0) {
                 $replacement = $this->replaceColumn($column, $definition, $tokens);
                 $body        = substr_replace($body, $replacement, $start + 1, $end - $start);
 
@@ -156,6 +166,7 @@ final readonly class SqliteColumnChanger
         throw new RuntimeException('SQLite column definition was not found');
     }
 
+    /** @param non-empty-list<array{string, int}> $tokens */
     private function replaceColumn(ColumnInterface $column, string $definition, array $tokens): string
     {
         if ($column instanceof AutoIncrementInteger && ! in_array('AUTOINCREMENT', array_map(strtoupper(...), array_column($tokens, 0)), true)) {
@@ -213,6 +224,7 @@ final readonly class SqliteColumnChanger
         return trim($tokens[0][0] . ' ' . $type . $nullability . $defaultSql . ' ' . $constraintsSql);
     }
 
+    /** @return list<array{string, int}> */
     private function tokens(string $sql): array
     {
         // Keep quoted identifiers, literals, comments and parenthesized expressions intact.
@@ -224,6 +236,7 @@ final readonly class SqliteColumnChanger
 
         $tokens = [];
         $depth  = 0;
+        $start  = 0;
 
         foreach ($matches[0] as [$token, $position]) {
             if ($token === '(') {

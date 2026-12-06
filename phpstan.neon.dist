@@ -1,0 +1,8 @@
+parameters:
+    level: 8
+    phpVersion: 80200
+    rememberPossiblyImpureFunctionValues: false
+    paths:
+        - src
+    stubFiles:
+        - stubs/laminas-db.stub

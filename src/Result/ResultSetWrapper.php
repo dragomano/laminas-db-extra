@@ -33,9 +33,10 @@ class ResultSetWrapper implements ResultInterface
 
     public function count(): int
     {
-        return $this->resultSet->count();
+        return max(0, $this->resultSet->count());
     }
 
+    /** @return array<array-key, mixed>|ArrayObject<array-key, mixed>|null */
     public function current(): array|ArrayObject|null
     {
         if ($this->resultSet->getDataSource() === null) {
@@ -72,7 +73,7 @@ class ResultSetWrapper implements ResultInterface
 
     public function getAffectedRows(): int
     {
-        return $this->resultSet->count();
+        return $this->count();
     }
 
     public function getResource(): ResultSet

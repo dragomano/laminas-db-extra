@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Laminas\Db\Extra\Sql\Operations;
 
+use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\AdapterInterface;
 use Laminas\Db\Adapter\Driver\ResultInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapter;
+use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
 use Laminas\Db\Extra\Result\ResultSetWrapper;
 use Laminas\Db\ResultSet\ResultSet;
 use Laminas\Db\Sql\Exception\InvalidArgumentException;
@@ -18,12 +20,15 @@ class ExtendedInsert extends Insert
 {
     use TablePrefixTrait;
 
+    /** @var array<array-key, mixed> */
     protected array $batchValues = [];
 
+    /** @var list<string>|null */
     protected ?array $returning = null;
 
     private bool $isBatchMode = false;
 
+    /** @param list<string>|string|null $returning */
     public function __construct(
         $table = null,
         private readonly string $prefix = '',
@@ -41,6 +46,7 @@ class ExtendedInsert extends Insert
         return parent::into($this->applyTablePrefix($table));
     }
 
+    /** @param list<string>|string $columns */
     public function setReturning(array|string $columns): static
     {
         $this->returning = (array) $columns;
@@ -48,6 +54,7 @@ class ExtendedInsert extends Insert
         return $this;
     }
 
+    /** @param array<array-key, mixed> $values */
     public function batch(array $values): static
     {
         $this->batchValues = $values;
@@ -61,6 +68,7 @@ class ExtendedInsert extends Insert
         return $this->isBatchMode;
     }
 
+    /** @param Adapter|ExtendedAdapterInterface $adapter */
     public function executeInsert(AdapterInterface $adapter): ResultInterface
     {
         if (empty($this->table)) {
@@ -106,6 +114,7 @@ class ExtendedInsert extends Insert
         return $stmt->execute();
     }
 
+    /** @param Adapter|ExtendedAdapterInterface $adapter */
     public function executeBatch(AdapterInterface $adapter): ResultInterface
     {
         if ($this->batchValues === []) {
@@ -130,13 +139,19 @@ class ExtendedInsert extends Insert
         return $this->executeBatchQuery($adapter, $sql, $allValues);
     }
 
+    /** @param Adapter|ExtendedAdapterInterface $adapter */
     protected function executeEmptyBatch(AdapterInterface $adapter): ResultInterface
     {
         return $this->executeBatchQuery($adapter, 'SELECT 1 WHERE 0 = 1', []);
     }
 
+    /**
+     * @param Adapter|ExtendedAdapterInterface $adapter
+     * @param list<mixed> $values
+     */
     protected function executeBatchQuery(AdapterInterface $adapter, string $sql, array $values): ResultInterface
     {
+        /** @var ResultInterface|ResultSet $result Bound parameters trigger immediate execution. */
         $result = $adapter->query($sql, $values);
 
         $this->resetBatch();
@@ -144,6 +159,7 @@ class ExtendedInsert extends Insert
         return $this->wrapResultIfNeeded($result);
     }
 
+    /** @return array{non-empty-list<array-key>, list<string>, list<mixed>} */
     protected function getBatchQueryData(): array
     {
         $rows     = array_values($this->batchValues);
@@ -181,6 +197,7 @@ class ExtendedInsert extends Insert
         return '(' . implode(',', array_fill(0, $count, '?')) . ')';
     }
 
+    /** @param list<array-key> $columns */
     protected function buildColumnList(AdapterInterface $adapter, array $columns): string
     {
         $quotedColumns = array_map($adapter->getPlatform()->quoteIdentifier(...), $columns);
@@ -188,6 +205,7 @@ class ExtendedInsert extends Insert
         return implode(',', $quotedColumns);
     }
 
+    /** @param array<array-key, mixed> $values */
     protected function hasSqlExpressions(array $values): bool
     {
         foreach ($values as $value) {
@@ -214,11 +232,13 @@ class ExtendedInsert extends Insert
         return $result;
     }
 
+    /** @return array<array-key, mixed> */
     protected function getValues(): array
     {
         return $this->getRawState()['values'] ?? [];
     }
 
+    /** @return list<array-key> */
     protected function getColumns(): array
     {
         return $this->getRawState()['columns'] ?? [];

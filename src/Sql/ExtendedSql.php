@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laminas\Db\Extra\Sql;
 
 use Exception;
+use Iterator;
 use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\Driver\StatementInterface;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
@@ -19,10 +20,12 @@ use Laminas\Db\Metadata\MetadataInterface;
 use Laminas\Db\Metadata\Source\Factory;
 use Laminas\Db\Sql\PreparableSqlInterface;
 use Laminas\Db\Sql\Sql;
+use Laminas\Db\Sql\TableIdentifier;
 use Throwable;
 
 class ExtendedSql extends Sql implements ExtendedSqlInterface
 {
+    /** @var ExtendedAdapterInterface */
     protected $adapter;
 
     private readonly string $prefix;
@@ -54,7 +57,7 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
                         ['table', $tableName]
                     );
 
-                return (bool) $result->current();
+                return $result instanceof Iterator && (bool) $result->current();
             }
 
             $metadata = $this->getMetadata();
@@ -117,11 +120,16 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
         return new Transaction($this->adapter);
     }
 
+    /** @param string|TableIdentifier|array<string, string|TableIdentifier>|null $table */
     public function select($table = null): ExtendedSelect
     {
         return new ExtendedSelect($table, $this->prefix);
     }
 
+    /**
+     * @param string|TableIdentifier|null $table
+     * @param list<string>|string|null $returning
+     */
     public function insert($table = null, array|string|null $returning = null): ExtendedInsert
     {
         return new ExtendedInsert($table, $this->prefix, $returning);
@@ -137,6 +145,10 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
         return new ExtendedDelete($table, $this->prefix);
     }
 
+    /**
+     * @param string|TableIdentifier|null $table
+     * @param list<string>|string|null $returning
+     */
     public function replace($table = null, array|string|null $returning = null): ExtendedReplace
     {
         return new ExtendedReplace($table, $this->prefix, $returning);
@@ -180,6 +192,7 @@ class ExtendedSql extends Sql implements ExtendedSqlInterface
         return $sourceFactoryClass::createSourceFromAdapter($this->adapter);
     }
 
+    /** @return array{string, string} */
     protected function resolvePlatformAndTableName(string $table): array
     {
         $platform  = strtolower((string) $this->adapter->getTitle());

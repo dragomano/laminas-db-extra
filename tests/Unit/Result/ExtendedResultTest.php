@@ -115,6 +115,17 @@ describe('ExtendedResult', function () {
         $extendedResult->buffer();
     });
 
+    it('preserves buffering and named lookup for a wrapped result set', function () {
+        $resultSet = new ResultSet();
+        $resultSet->initialize(new ArrayIterator([['id' => 15, 'code' => 'a']]));
+
+        $result = new ExtendedResult(new ResultSetWrapper($resultSet), mock(ExtendedAdapterInterface::class));
+
+        expect($result->buffer())->toBe($resultSet)
+            ->and($result->getGeneratedValue('code'))->toBe('a')
+            ->and($result->getGeneratedValue('missing'))->toBeNull();
+    });
+
     it('delegates isBuffered to result', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isBuffered')->andReturn(true);
@@ -148,7 +159,7 @@ describe('ExtendedResult', function () {
     it('returns generated value from result for non-query result', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(42);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(42);
 
         $adapter = mock(ExtendedAdapterInterface::class);
 
@@ -192,7 +203,7 @@ describe('ExtendedResult', function () {
         $result->shouldReceive('isQueryResult')->andReturn(true);
         $result->shouldReceive('rewind')->once();
         $result->shouldReceive('current')->andReturn(['other_id' => 123]);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(null);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(null);
 
         $driver = mock(Laminas\Db\Adapter\Driver\DriverInterface::class);
         $driver->shouldReceive('getDatabasePlatformName')->andReturn('Postgresql');
@@ -210,7 +221,7 @@ describe('ExtendedResult', function () {
         $result->shouldReceive('isQueryResult')->andReturn(true);
         $result->shouldReceive('rewind')->once();
         $result->shouldReceive('current')->andReturn(null);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(null);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(null);
 
         $driver = mock(Laminas\Db\Adapter\Driver\DriverInterface::class);
         $driver->shouldReceive('getDatabasePlatformName')->andReturn('Postgresql');
@@ -226,7 +237,7 @@ describe('ExtendedResult', function () {
     it('falls back to result getGeneratedValue when not query result for postgresql', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(99);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(99);
 
         $driver = mock(Laminas\Db\Adapter\Driver\DriverInterface::class);
         $driver->shouldReceive('getDatabasePlatformName')->andReturn('Postgresql');
@@ -273,7 +284,7 @@ describe('ExtendedResult', function () {
     it('returns empty array when no generated values', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(null);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(null);
         $result->shouldReceive('getResource')->andReturn(null);
         $result->shouldReceive('count')->andReturn(0);
 
@@ -287,7 +298,7 @@ describe('ExtendedResult', function () {
     it('returns single value in array when not query result', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(42);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(42);
         $result->shouldReceive('getResource')->andReturn(null);
         $result->shouldReceive('count')->andReturn(1);
 
@@ -305,7 +316,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(1);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(1);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(1);
 
@@ -323,7 +334,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(1);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(1);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(1);
 
@@ -341,7 +352,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(1);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(1);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(1);
 
@@ -355,7 +366,7 @@ describe('ExtendedResult', function () {
     it('returns empty array when generated value is zero or empty', function (mixed $generatedValue) {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn($generatedValue);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn($generatedValue);
 
         $adapter = mock(ExtendedAdapterInterface::class);
         $adapter->shouldNotReceive('query');
@@ -368,7 +379,7 @@ describe('ExtendedResult', function () {
     it('returns non-numeric generated value as single element without querying', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn('uuid-123');
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn('uuid-123');
 
         $adapter = mock(ExtendedAdapterInterface::class);
         $adapter->shouldNotReceive('query');
@@ -385,7 +396,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(10);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(10);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(3);
 
@@ -421,7 +432,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(15);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(15);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(2);
 
@@ -440,7 +451,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(15);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(15);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(3);
 
@@ -476,7 +487,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(5);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(5);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(2);
 
@@ -512,7 +523,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(8);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(8);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(2);
 
@@ -531,7 +542,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(8);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(8);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(2);
 
@@ -550,7 +561,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(8);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(8);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(2);
 
@@ -585,7 +596,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(10);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(10);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(3);
 
@@ -609,7 +620,7 @@ describe('ExtendedResult', function () {
     it('returns null when resource is not PDOStatement', function () {
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(1);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(1);
         $result->shouldReceive('getResource')->andReturn(new stdClass());
         $result->shouldReceive('count')->andReturn(1);
 
@@ -627,7 +638,7 @@ describe('ExtendedResult', function () {
 
         $result = mock(ResultInterface::class);
         $result->shouldReceive('isQueryResult')->andReturn(false);
-        $result->shouldReceive('getGeneratedValue')->with('id')->andReturn(1);
+        $result->shouldReceive('getGeneratedValue')->withNoArgs()->andReturn(1);
         $result->shouldReceive('getResource')->andReturn($pdoStatement);
         $result->shouldReceive('count')->andReturn(1);
 
@@ -652,7 +663,8 @@ describe('ResultSetWrapper', function () {
         $wrapper = new ResultSetWrapper($resultSet);
 
         expect($wrapper->getGeneratedValue())->toBeNull()
-            ->and($wrapper->current())->toBeNull();
+            ->and($wrapper->current())->toBeNull()
+            ->and($wrapper->count())->toBe(0);
     });
 
     it('returns generated value from initialized result set', function () {
