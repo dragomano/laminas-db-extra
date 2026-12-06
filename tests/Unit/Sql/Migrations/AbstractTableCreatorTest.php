@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Laminas\Db\Adapter\Adapter;
 use Laminas\Db\Adapter\Platform\PlatformInterface;
 use Laminas\Db\Adapter\Platform\Sqlite;
+use Laminas\Db\Extra\Adapter\ExtendedAdapter;
 use Laminas\Db\Extra\Adapter\ExtendedAdapterInterface;
 use Laminas\Db\Extra\Result\ExtendedResultInterface;
 use Laminas\Db\Extra\Sql\Columns\AutoIncrementInteger;
@@ -13,6 +14,7 @@ use Laminas\Db\Extra\Sql\Columns\MediumText;
 use Laminas\Db\Extra\Sql\Columns\SmallInteger;
 use Laminas\Db\Extra\Sql\Columns\TinyInteger;
 use Laminas\Db\Extra\Sql\Columns\UnsignedInteger;
+use Laminas\Db\Extra\Sql\ExtendedSql;
 use Laminas\Db\Extra\Sql\ExtendedSqlInterface;
 use Laminas\Db\Extra\Sql\ExtendedTable;
 use Laminas\Db\Extra\Sql\Migrations\AbstractTableCreator;
@@ -36,6 +38,7 @@ describe('AbstractTableCreator', function () {
 
                 return $platformMock;
             });
+
         $this->adapter->shouldReceive('getTitle')->andReturn('MySQL')->byDefault();
         $this->adapter->shouldReceive('getCurrentSchema')->andReturn(null);
 
@@ -92,14 +95,14 @@ describe('AbstractTableCreator', function () {
 
     it('returns correct full table name', function () {
         $accessor = new ReflectionAccessor($this->testClass);
-
-        $result = $accessor->callMethod('getFullTableName', [$this->creator]);
+        $result   = $accessor->callMethod('getFullTableName', [$this->creator]);
 
         expect($result)->toBe('smf_test_table');
     });
 
     it('executes sql', function () {
         $builder = mock(SqlInterface::class);
+
         $this->sql->shouldReceive('buildSqlString')->with($builder)->andReturn('SELECT 1');
         $this->adapter->shouldReceive('query')->with('SELECT 1', Adapter::QUERY_MODE_EXECUTE)->once();
 
@@ -157,8 +160,10 @@ describe('AbstractTableCreator', function () {
             ->andReturnSelf();
 
         $this->sql->shouldReceive('select')->with('test_table')->andReturn($select);
+
         $resultMock = mock(ExtendedResultInterface::class);
         $resultMock->shouldReceive('current')->andReturn(['count' => $count]);
+
         $this->sql->shouldReceive('execute')->with($select)->andReturn($resultMock);
 
         if ($shouldInsert) {
@@ -203,8 +208,10 @@ describe('AbstractTableCreator', function () {
         $select->shouldReceive('columns')->andReturnSelf();
 
         $this->sql->shouldReceive('select')->with('test_table')->andReturn($select);
+
         $resultMock = mock(ExtendedResultInterface::class);
         $resultMock->shouldReceive('current')->andReturn(['count' => 0]);
+
         $this->sql->shouldReceive('execute')->with($select)->andReturn($resultMock);
 
         $insert = mock(ExtendedInsert::class);
@@ -219,44 +226,74 @@ describe('AbstractTableCreator', function () {
         expect(true)->toBeTrue();
     });
 
-    it('handles multiple values in insertDefaultIfNotExists', function () {
-        $select = mock(ExtendedSelect::class);
-        $select->shouldReceive('where')->with(['status' => 'active'])->andReturnSelf();
-        $select->shouldReceive('columns')
-            ->with(['count' => new Expression('COUNT(*)')], false)
-            ->andReturnSelf();
-
-        $this->sql->shouldReceive('select')->with('test_table')->andReturn($select);
-        $resultMock = mock(ExtendedResultInterface::class);
-        $resultMock->shouldReceive('current')->andReturn(['count' => 0]);
-        $this->sql->shouldReceive('execute')->with($select)->andReturn($resultMock);
-
-        $insert = mock(ExtendedInsert::class);
-        $insert->shouldReceive('columns')->with(['id', 'name'])->andReturnSelf();
-        $insert->shouldReceive('values')->with([1, 'first'])->andReturnSelf();
-        $insert->shouldReceive('values')->with([2, 'second'])->andReturnSelf();
-
-        $this->sql->shouldReceive('insert')->with('test_table')->andReturn($insert);
-        $this->sql->shouldReceive('execute')->with($insert)->twice();
+    it('skips empty defaults without querying the table', function () {
+        $this->sql->shouldNotReceive('select', 'insert', 'execute');
 
         $accessor = new ReflectionAccessor($this->creator);
-        $accessor->callMethod('insertDefaultIfNotExists', [
-            ['status' => 'active'],
-            ['id', 'name'],
-            [[1, 'first'], [2, 'second']],
-        ]);
-
-        expect(true)->toBeTrue();
+        $accessor->callMethod('insertDefaultIfNotExists', [['id' => 1], ['id', 'name'], []]);
     });
+
+    it('inserts default rows without duplicating them', function (array $values, string $secondName, int $insertCount) {
+        $adapter = new ExtendedAdapter([
+            'driver'   => 'Pdo_Sqlite',
+            'database' => ':memory:',
+            'prefix'   => 'smf_',
+        ], enableDefaultProfiler: true);
+
+        $adapter->query(
+            /** @lang text */
+            "CREATE TABLE smf_test_table (id INTEGER PRIMARY KEY, name TEXT DEFAULT 'default')",
+            Adapter::QUERY_MODE_EXECUTE
+        );
+
+        $creator = new class (new ExtendedSql($adapter), $values) extends AbstractTableCreator {
+            protected string $tableName = 'test_table';
+
+            public function __construct(ExtendedSqlInterface $sql, private readonly array $values)
+            {
+                parent::__construct($sql);
+            }
+
+            protected function defineColumns(ExtendedTable $table): void {}
+
+            protected function getDefaultData(): array
+            {
+                return [['id' => 1], ['id', 'name'], $this->values];
+            }
+        };
+
+        $creator->insertDefaultData();
+        $creator->insertDefaultData();
+
+        $rows = $adapter->query(
+            /** @lang text */
+            'SELECT id, name FROM smf_test_table ORDER BY id',
+            Adapter::QUERY_MODE_EXECUTE
+        )->toArray();
+        $inserts = array_filter(
+            $adapter->getProfiler()->getProfiles(),
+            static fn(array $profile): bool => str_starts_with($profile['sql'], 'INSERT ')
+        );
+
+        expect($inserts)->toHaveCount($insertCount)
+            ->and($rows)->toBe([['id' => 1, 'name' => 'first'], ['id' => 2, 'name' => $secondName]]);
+    })->with([
+        'positional rows'           => [[[1, 'first'], [2, 'second']], 'second', 1],
+        'mixed row order and keys'  => [[2 => [1, 'first'], 5 => ['name' => 'second', 'id' => 2]], 'second', 1],
+        'SQL expression'            => [[[1, 'first'], [2, new Expression('LOWER(?)', ['SECOND'])]], 'second', 2],
+        'different sets of columns' => [[[1, 'first'], ['id' => 2]], 'default', 2],
+    ]);
 
     it('creates table with indexes', function () {
         $this->sql->shouldReceive('tableExists')->with('test_table')->andReturn(false);
         $this->sql->shouldReceive('buildSqlString')
             ->andReturn(/** @lang text */ 'CREATE TABLE smf_test_table (id INT)');
+
         $this->adapter->shouldReceive('query')->andReturn(null);
 
         $platform = mock(PlatformInterface::class);
         $platform->shouldReceive('getName')->andReturn('MySQL');
+
         $this->adapter->shouldReceive('getPlatform')->andReturn($platform);
 
         $testClass = new class ($this->sql) extends AbstractTableCreator {

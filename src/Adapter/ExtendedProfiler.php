@@ -114,9 +114,9 @@ class ExtendedProfiler extends Profiler
     private function renderSql(string $sql, int $indentLevel, array $parameters): string
     {
         $opaque     = [];
+        $position   = 0;
         $positional = array_filter($parameters, is_int(...), ARRAY_FILTER_USE_KEY);
         $positional = $positional === [] ? array_values($parameters) : $positional;
-        $position   = 0;
 
         $code = preg_replace_callback(
             $this->sqlTokenPattern(),
